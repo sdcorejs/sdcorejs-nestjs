@@ -48,6 +48,37 @@ export async function createTestDataSource(entities: MixedList<EntityListItem>):
     implementation: () => '',
   });
 
+  // Concurrency is verified separately by check-postgres-system.mjs on real PostgreSQL.
+  db.public.registerFunction({
+    name: 'hashtextextended',
+    args: [DataType.text, DataType.integer],
+    returns: DataType.bigint,
+    implementation: () => 0,
+  });
+  db.public.registerFunction({
+    name: 'pg_advisory_xact_lock',
+    args: [DataType.bigint],
+    returns: DataType.bool,
+    implementation: () => true,
+    impure: true,
+  });
+  db.public.registerFunction({
+    name: 'clock_timestamp',
+    args: [],
+    returns: DataType.timestamptz,
+    implementation: () => new Date(),
+    impure: true,
+  });
+
+  db.public.registerOperator({
+    operator: '*',
+    left: DataType.integer,
+    right: DataType.interval,
+    returns: DataType.interval,
+    implementation: (factor: number, duration: Record<string, number>) =>
+      Object.fromEntries(Object.entries(duration).map(([unit, value]) => [unit, value * factor])),
+  });
+
   const ds = db.adapters.createTypeormDataSource({
     type: 'postgres',
     entities,

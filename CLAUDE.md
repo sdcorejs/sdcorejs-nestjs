@@ -34,7 +34,7 @@ Keep package exports, tsup entries, TypeScript paths, example builds and EN/VI A
 
 ## Consumption and verification
 
-- Use `@Scoped` with an explicit strategy. Raw SQL must carry its own scope predicates. For integer IDs an additional primary key must have a required scalar scope. The bundled history table still stores UUIDs.
+- Use `@Scoped` with an explicit strategy. Raw SQL must carry its own scope predicates. For integer IDs an additional primary key must have a required scalar scope. The migrated history table stores text resource IDs. Keep `logHistory: 'required'` transactional and test all mutation types. Use `can` plus a verb for server-computed actions, `is` for state and `expiresAt` for deadlines. Keep legacy database names mapped and document upgrades.
 - Pass the same active runner to reads and writes. Let failures reach the owner. Preserve the legacy filter policy and hard delete by default. Exercise strict and versioned paths in PostgreSQL.
 - Run a host session guard before `VerifiedPermissionGuard`. Only an authenticated principal can set identity. The application owns resource access decisions.
 - Zod v4 is a runtime dependency. Redis, AWS and JWT packages are optional dependencies. Keep lazy loading and missing-provider tests. Do not add `ioredis` to devDependencies.

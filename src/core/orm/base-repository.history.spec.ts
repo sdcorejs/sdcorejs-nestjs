@@ -84,6 +84,10 @@ describe('BaseRepository history hook', () => {
     expect(recorder.record.mock.calls[1][0]).toMatchObject({ type: 'DELETE', tableId: 'id2' });
   });
 
+  it('fails closed when a required recorder is unavailable', async () => {
+    const repo = new TestRepo(ds, { logHistory: 'required' });
+    await expect(repo.create({})).rejects.toThrow(/historyRecorder/);
+  });
   it('records nothing when logHistory is off', async () => {
     const repo = new TestRepo(ds, { historyRecorder: recorder });
     await repo.create({ name: 'a' } as Partial<TestEntity>);

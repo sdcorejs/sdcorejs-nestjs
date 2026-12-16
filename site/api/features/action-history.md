@@ -10,7 +10,7 @@ directly or registered as the history recorder used by `BaseRepository({ logHist
 | Export | Kind | Purpose |
 | --- | --- | --- |
 | `ActionHistory` | entity class | `action-history` PostgreSQL row |
-| `ActionHistoryType` | enum | `CREATE`, `UPDATE`, `DELETE` |
+| `ActionHistoryType` | enum | `CREATE`, `UPDATE`, `DELETE`, `SOFT_DELETE`, `RESTORE`, `IMPORT`, `CUSTOM` |
 | `ActionHistorySaveReq<T>` | interface | Manual write request |
 | `ActionHistoryDTO<T>` | interface | Serialized row |
 | `ActionHistoryActor`, `ActionHistoryActorResolver` | types | Per-request actor mapping |
@@ -53,7 +53,7 @@ ActionHistoryModule.forRoot({
 });
 ```
 
-Add `ActionHistory` to the datasource. The entity uses a PostgreSQL enum, UUIDs and JSONB snapshots.
+Add `ActionHistory` to the datasource. Events have UUID primary keys, text resource and actor IDs, and JSONB snapshots.
 `global` and `registerAsHistoryRecorder` both default to `true`. `retentionDays` is an operations
 hint only; the library never deletes history automatically.
 
@@ -119,8 +119,8 @@ Pages are zero-based. The default configured maximum is 100; finite configuratio
 Results sort newest first and return `{ items, total }`.
 
 Read access is denied unless `authorizeRead` returns exactly `true`. Missing tenant, invalid query,
-policy deny/exception and missing data all produce 404 `core.history.not-found`, preventing resource
-enumeration. The SQL predicate includes tenant, table and table ID.
+policy denial and policy errors produce 404 `core.history.not-found`. The SQL predicate includes
+tenant, table and table ID. An authorized resource without matching events returns an empty page.
 
 ## Snapshot redaction and limits
 
@@ -154,3 +154,23 @@ segment or provide an application-specific controller.
   retention outside the library.
 - The row is an audit trail, not cryptographic tamper evidence. Use an append-only external sink if
   you require immutability guarantees.
+
+## Audit events
+
+`AuditLog` and `AuditLogService` reuse the history entity and provider. Use `AuditLogInput` with
+`record` for a business event. `AuditOperation` describes the database operation, while `action`
+names the domain action. `AuditActorType` supports user, service, job and system actors. Derive
+the tenant and actor from trusted context. Populate `requestId` and `correlationId` in that context
+for tracing. `occurredAt` identifies the event time and `createdAt` the persistence time.
+
+```ts
+await history.record({
+  resourceType: 'Order', resourceId: 42, operation: 'CUSTOM', action: 'approve',
+  before: { status: 'pending' }, after: { status: 'approved' },
+}, runner);
+```
+
+Pass an `AuditLogQuery` to `listByResource` for a paged list of `AuditLogEntry` values. Positive
+safe integer IDs become decimal strings. Opaque string IDs retain their case and UUIDs normalize
+to lowercase. Reads require `authorizeRead`. Apply `AuditLogResources1797100000001` before
+using the new fields on an existing database.

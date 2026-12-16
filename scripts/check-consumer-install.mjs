@@ -70,7 +70,7 @@ try {
       if (process.argv.includes('--postgres')) {
         assert.ok(process.env.CORE_TEST_DATABASE_URL, 'PostgreSQL URL required');
         const installed = path.join(cwd, 'node_modules/@sdcorejs/nestjs');
-        for (const script of ['check-postgres-paging.mjs', 'check-postgres-read-runner.mjs', 'check-postgres-mutations.mjs']) {
+        for (const script of ['check-postgres-paging.mjs', 'check-postgres-read-runner.mjs', 'check-postgres-mutations.mjs', 'check-postgres-system.mjs']) {
           fs.copyFileSync(path.join(root, 'scripts', script), path.join(installed, script));
           execFileSync(process.execPath, [path.join(installed, script), format], { cwd, stdio: 'inherit', windowsHide: true });
         }

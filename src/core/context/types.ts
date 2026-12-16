@@ -13,6 +13,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
  *   }
  */
 export interface RequestContext {
+  /** Trace identifiers assigned by trusted host middleware. */
+  requestId?: string;
+  correlationId?: string;
   userId?: string;
   /** Framework-level tenant identifier value (NOT the column name). */
   tenant?: string;

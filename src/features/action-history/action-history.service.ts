@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ValidationUtilities } from '@sdcorejs/utils/fns';
+import { assertMutationRunner } from '../../core/orm/transaction';
 import type { QueryRunner, Repository } from 'typeorm';
 import { ContextService } from '../../core/context/context.service';
 import type { RequestContext } from '../../core/context/types';
@@ -11,6 +12,9 @@ import {
   ACTION_HISTORY_ACTOR_RESOLVER,
   ACTION_HISTORY_SECURITY_OPTIONS,
   type ActionHistoryActorResolver,
+  type AuditLogInput,
+  type AuditLogEntry,
+  type AuditLogQuery,
   type ActionHistoryDTO,
   type ActionHistoryPage,
   type ActionHistoryQuery,
@@ -29,6 +33,19 @@ const MAX_SNAPSHOT_UTF8_BYTES = 1024 * 1024;
 const REDACTED = '[REDACTED]';
 const UNSAFE_SNAPSHOT_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const { isUuid } = ValidationUtilities;
+
+function resourceKey(value: unknown): string | undefined {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > 256 ||
+    value !== value.trim() ||
+    Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  )
+    return undefined;
+  return isUuid(value) ? value.toLowerCase() : value;
+}
 const DEFAULT_SENSITIVE_FIELDS = new Set([
   'password',
   'passwd',
@@ -114,17 +131,37 @@ export class ActionHistoryService implements IHistoryRecorder {
   }
 
   private async persist<T = unknown>(req: ActionHistorySaveReq<T>, tenantCode: string, queryRunner?: QueryRunner): Promise<void> {
+    if (queryRunner !== undefined) assertMutationRunner(this.repository.manager.connection, queryRunner);
+    const key = resourceKey(req.tableId);
+    if (
+      !key ||
+      typeof req.table !== 'string' ||
+      !req.table.trim() ||
+      req.table.length > MAX_RESOURCE_TABLE_PATH_LENGTH ||
+      !Object.values(ActionHistoryType).includes(req.type) ||
+      (req.action !== undefined && (typeof req.action !== 'string' || !req.action.trim() || req.action.length > 128))
+    ) {
+      throw new TypeError('Invalid audit event descriptor');
+    }
     const requestContext = this.context?.store ?? {};
     const actor = this.context ? (this.resolveActor?.(this.context) ?? { userId: this.context.userId }) : {};
     const entity = this.repository.create({
-      ...req,
+      table: req.table.trim(),
+      tableId: key,
+      type: req.type,
+      note: req.note,
+      action: req.action?.trim() ?? req.type,
+      occurredAt: req.occurredAt ?? new Date(),
+      actorType: actor.actorType ?? (actor.userId ? 'USER' : 'SYSTEM'),
+      requestId: requestContext.requestId ?? null,
+      correlationId: requestContext.correlationId ?? null,
       tenantCode,
       fromData: this.sanitizeSnapshot(req.fromData, requestContext),
       toData: this.sanitizeSnapshot(req.toData, requestContext),
       userId: actor.userId,
       username: actor.username,
       fullName: actor.fullName,
-    } as ActionHistory);
+    });
     if (queryRunner) {
       await queryRunner.manager.getRepository(ActionHistory).save(entity);
     } else {
@@ -133,7 +170,24 @@ export class ActionHistoryService implements IHistoryRecorder {
   }
 
   /** {@link IHistoryRecorder} entry point called by scoped repository mutations. */
-  async record(entry: HistoryEntry): Promise<void> {
+  async record(entry: HistoryEntry | AuditLogInput, transaction?: QueryRunner): Promise<void> {
+    if ('resourceType' in entry) {
+      return this.create(
+        {
+          table: entry.resourceType,
+          tableId: resourceKey(entry.resourceId) ?? '',
+          type: entry.operation as ActionHistoryType,
+          action: entry.action,
+          fromData: entry.before,
+          toData: entry.after,
+          note: entry.reason,
+          occurredAt: entry.occurredAt,
+        },
+        transaction,
+      );
+    }
+    if (transaction !== undefined && entry.queryRunner !== undefined && transaction !== entry.queryRunner)
+      throw new Error('Conflicting audit transactions');
     const tenantCode = this.resolveHistoryTenant(entry);
     await this.persist(
       {
@@ -144,7 +198,7 @@ export class ActionHistoryService implements IHistoryRecorder {
         toData: entry.toData,
       },
       tenantCode,
-      entry.queryRunner,
+      transaction ?? entry.queryRunner,
     );
   }
 
@@ -153,34 +207,74 @@ export class ActionHistoryService implements IHistoryRecorder {
    * the database predicate; missing and unauthorized resources share the same 404 response.
    */
   async all<T = unknown>(query: ActionHistoryQuery): Promise<ActionHistoryPage<T>> {
-    if (!query || typeof query !== 'object') this.notFound();
-    const table = query.table?.trim();
-    const tableId = query.tableId?.trim();
-    if (!table || table.length > MAX_RESOURCE_TABLE_PATH_LENGTH || !tableId || !isUuid(tableId)) this.notFound();
+    if (
+      !query ||
+      typeof query !== 'object' ||
+      typeof query.tableId !== 'string' ||
+      (!isUuid(query.tableId.trim()) && !/^[1-9][0-9]{0,19}$/.test(query.tableId.trim()))
+    )
+      this.notFound();
+    const [entities, total] = await this.readPage({ ...query, tableId: query.tableId.trim() });
+    return { items: entities.map((entity) => this.mapDTO<T>(entity)), total };
+  }
+
+  async listByResource<T = unknown>(query: AuditLogQuery): Promise<{ items: AuditLogEntry<T>[]; total: number }> {
+    const [rows, total] = await this.readPage({
+      table: query?.resourceType,
+      tableId: resourceKey(query?.resourceId) ?? '',
+      pageNumber: query?.pageNumber,
+      pageSize: query?.pageSize,
+    });
+    return {
+      total,
+      items: rows.map((row) => ({
+        id: row.id,
+        tenantId: row.tenantCode,
+        resourceType: row.table,
+        resourceId: row.tableId,
+        operation: row.type,
+        action: row.action ?? row.type,
+        actorType: row.actorType ?? (row.userId ? 'USER' : 'SYSTEM'),
+        actorId: row.userId ?? null,
+        actorName: row.fullName ?? row.username ?? null,
+        before: row.fromData as T,
+        after: row.toData as T,
+        reason: row.note ?? undefined,
+        requestId: row.requestId ?? null,
+        correlationId: row.correlationId ?? null,
+        occurredAt: (row.occurredAt ?? row.createdAt).toISOString(),
+        createdAt: row.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  private async readPage(query: ActionHistoryQuery): Promise<[ActionHistory[], number]> {
+    const table = typeof query.table === 'string' ? query.table.trim() : '';
+    const tableId = resourceKey(query.tableId);
+    if (!table || table.length > MAX_RESOURCE_TABLE_PATH_LENGTH || !tableId) this.notFound();
     const tenantCode = this.currentTenant();
     if (!tenantCode) this.notFound();
 
     const context = this.context?.store ?? {};
-    const authorized = await this.security.authorizeRead?.({
-      context,
-      tenantCode,
-      table,
-      tableId,
-    });
-    if (authorized !== true) this.notFound();
+    let authorized = false;
+    try {
+      authorized = (await this.security.authorizeRead?.({ context, tenantCode, table, tableId })) === true;
+    } catch {
+      this.notFound();
+    }
+    if (!authorized) this.notFound();
 
     const requestedMax = Number.isFinite(this.security.maxPageSize) ? Math.trunc(this.security.maxPageSize!) : DEFAULT_MAX_PAGE_SIZE;
     const configuredMax = Math.min(Math.max(1, requestedMax), ABSOLUTE_MAX_PAGE_SIZE);
     const pageSize = Number.isFinite(query.pageSize) ? Math.min(Math.max(1, Math.trunc(query.pageSize!)), configuredMax) : configuredMax;
     const requestedPage = Number.isFinite(query.pageNumber) ? Math.max(0, Math.trunc(query.pageNumber!)) : 0;
     const pageNumber = Math.min(requestedPage, Math.floor(ABSOLUTE_MAX_OFFSET / pageSize));
-    const [entities, total] = await this.repository.findAndCount({
+    return this.repository.findAndCount({
       where: { tenantCode, table, tableId },
-      order: { createdAt: 'DESC' },
+      order: { createdAt: 'DESC', id: 'DESC' },
       skip: pageNumber * pageSize,
       take: pageSize,
     });
-    return { items: entities.map((entity) => this.mapDTO<T>(entity)), total };
   }
 
   private currentTenant(): string | undefined {
@@ -294,13 +388,13 @@ export class ActionHistoryService implements IHistoryRecorder {
       tenantCode,
       table,
       tableId,
-      userId,
-      username,
-      fullName,
+      userId: userId ?? undefined,
+      username: username ?? undefined,
+      fullName: fullName ?? undefined,
       type,
       fromData: fromData as T,
       toData: toData as T,
-      note,
+      note: note ?? undefined,
       createdAt: createdAt instanceof Date ? createdAt.toISOString() : createdAt,
     };
   }

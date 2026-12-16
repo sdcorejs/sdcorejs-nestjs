@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, ConflictException, NotFoundException, PreconditionFailedException } from '@nestjs/common';
 import { type ObjectLiteral, type QueryRunner } from 'typeorm';
 import type { DeepPartial } from 'typeorm';
 import type { Filter, PagingReq, PagingRes } from '@sdcorejs/utils/models';
@@ -13,11 +13,13 @@ import { apiError } from './types/api-response.types';
 export interface BaseServiceOptions {
   /** 'filter' retains 1.3 behavior. 'strict' rejects the entire batch before writing if any DTO denies the action. */
   mutationPolicy?: 'filter' | 'strict';
+  /** Require an explicit canUpdate on a server-mapped, locked row. */
+  requireCanUpdate?: boolean;
 }
 
 /**
  * Generic service layer over a `BaseRepository`. Maps entities to DTOs via the abstract
- * `mapDTO` and enforces `deletable` / `restorable` filtering on destructive operations.
+ * `mapDTO` and enforces `canDelete` / `canRestore` filtering on destructive operations.
  *
  * Controllers stay thin — services own the business logic and DTO contract.
  */
@@ -65,12 +67,39 @@ export abstract class BaseService<T extends ObjectLiteral, TDto extends Dto<stri
   }
 
   async update(id: RepositoryId, entity: DeepPartial<T>, qr?: QueryRunner): Promise<T> {
-    return this.repository.update({ ...entity, id } as DeepPartial<T>, qr);
+    return this.authorizeUpdate(id, qr, false, (runner) => this.repository.update({ ...entity, id } as DeepPartial<T>, runner));
   }
 
   async updateVersioned(id: RepositoryId, patch: DeepPartial<T>, options: VersionedUpdateOptions): Promise<T> {
     if (!this.repository.updateVersioned) throw new Error('Repository does not implement updateVersioned');
-    return this.repository.updateVersioned(id, patch, options);
+    return this.authorizeUpdate(id, options?.transaction, true, (runner) =>
+      this.repository.updateVersioned!(id, patch, runner ? { ...options, transaction: runner } : options),
+    );
+  }
+
+  private async authorizeUpdate(
+    id: RepositoryId,
+    qr: QueryRunner | undefined,
+    versioned: boolean,
+    write: (runner?: QueryRunner) => Promise<T>,
+  ): Promise<T> {
+    if (!this.mutationOptions.requireCanUpdate) return write(qr);
+    if (!this.repository.withLockedIds) throw new Error('requireCanUpdate requires a repository with withLockedIds');
+    return this.repository.withLockedIds(
+      [id],
+      async (rows, runner) => {
+        if (rows.length !== 1) {
+          if (versioned) throw new PreconditionFailedException(apiError('core.repository.version-conflict', 'Version precondition failed'));
+          throw new NotFoundException(apiError('core.repository.not-found', 'Resource not found'));
+        }
+        const mapped = this.mapDTO(rows[0]);
+        if (mapped?.canUpdate !== true || String(mapped.id) !== String(id)) {
+          throw new ForbiddenException(apiError('core.repository.mutation-denied', 'Mutation not permitted'));
+        }
+        return write(runner);
+      },
+      qr,
+    );
   }
 
   async delete(id: RepositoryId, qr?: QueryRunner): Promise<TDto[]> {
@@ -127,8 +156,8 @@ export abstract class BaseService<T extends ObjectLiteral, TDto extends Dto<stri
   ) {
     if (entities.length !== ids.length) throw new NotFoundException(apiError('core.repository.not-found', 'Resource not found'));
     const dtos = this.mapMany(entities).filter((d) => {
-      const allowed = action === 'restore' ? d.restorable : d.deletable;
-      return strict ? allowed === true : !!allowed;
+      if (action === 'restore') return (d.canRestore === undefined ? d.restorable : d.canRestore) === true;
+      return (d.canDelete === undefined ? d.deletable : d.canDelete) === true;
     });
     const allowed = new Set(dtos.map((d) => String(d.id)));
     if (strict && (allowed.size !== ids.length || ids.some((id) => !allowed.has(id)))) {

@@ -5,6 +5,7 @@ import {
   BaseService,
   Scoped,
   runInTransaction,
+  type ActionFlags,
   type Dto,
   type ITenancyStrategy,
 } from '@sdcorejs/nestjs/core';
@@ -26,14 +27,14 @@ class EntryRepository extends BaseRepository<Entry> {
   }
 }
 
-interface EntryDto extends Dto<number> {
+interface EntryDto extends Dto<number>, ActionFlags<'archive' | 'rename'> {
   title: string;
   revision: number;
 }
 
 class Entries extends BaseService<Entry, EntryDto> {
   constructor(repo: EntryRepository) {
-    super(repo, { mutationPolicy: 'strict' });
+    super(repo, { mutationPolicy: 'strict', requireCanUpdate: true });
   }
 
   mapDTO(row?: Entry | null): EntryDto | null {
@@ -42,8 +43,11 @@ class Entries extends BaseService<Entry, EntryDto> {
       id: row.id,
       title: row.title,
       revision: row.revision,
-      deletable: !row.locked && !row.deletedAt,
-      restorable: !row.locked && !!row.deletedAt,
+      canArchive: !row.locked && !row.deletedAt,
+      canRename: !row.locked && !row.deletedAt,
+      canUpdate: !row.locked && !row.deletedAt,
+      canDelete: !row.locked && !row.deletedAt,
+      canRestore: !row.locked && !!row.deletedAt,
     };
   }
 }

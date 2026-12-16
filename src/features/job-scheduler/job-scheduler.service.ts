@@ -36,7 +36,7 @@ export class JobSchedulerService {
 
   constructor(@InjectRepository(JobScheduler) private readonly repository: Repository<JobScheduler>) {}
 
-  private resolveIdentity(opts: JobAcquireOptions): { code: string; lockKey: string; type: JobSchedulerType } {
+  private resolveIdentity(opts: JobAcquireOptions) {
     const rawCode: unknown = opts?.code;
     const rawRunKey: unknown = opts?.runKey;
     const rawType: unknown = opts?.type;
@@ -53,9 +53,16 @@ export class JobSchedulerService {
     if (type === JobSchedulerType.INITIAL && rawRunKey !== undefined) {
       throw new InvalidJobIdentityOptionsError('INITIAL jobs must not define runKey');
     }
-    const identity = JSON.stringify({ version: 2, type, code, runKey: type === JobSchedulerType.SCHEDULE ? runKey : null });
+    const tenantId = opts.tenantId;
+    if (tenantId !== undefined && (typeof tenantId !== 'string' || !tenantId || tenantId !== tenantId.trim() || tenantId.length > 128)) {
+      throw new InvalidJobIdentityOptionsError('tenantId must be a canonical non-empty value of at most 128 characters');
+    }
+    // JSON.stringify omits undefined, retaining the exact digest of existing global runs.
+    const identity = JSON.stringify({ version: 2, type, code, runKey: type === JobSchedulerType.SCHEDULE ? runKey : null, tenantId });
     return {
       code,
+      tenantId: tenantId ?? null,
+      runKey: runKey ?? null,
       lockKey: `v2:${createHash('sha256').update(identity).digest('base64url')}`,
       type,
     };
@@ -64,8 +71,8 @@ export class JobSchedulerService {
   private resolveLeaseTiming(opts: JobAcquireOptions): { heartbeatMs: number; leaseMs: number } {
     const rawLeaseMs: unknown = opts?.leaseMs;
     const leaseMs = rawLeaseMs === undefined ? DEFAULT_LEASE_MS : rawLeaseMs;
-    if (typeof leaseMs !== 'number' || !Number.isSafeInteger(leaseMs) || leaseMs <= 2) {
-      throw new InvalidJobLeaseOptionsError('leaseMs must be a safe integer greater than 2');
+    if (typeof leaseMs !== 'number' || !Number.isSafeInteger(leaseMs) || leaseMs <= 2 || leaseMs > 2147483647) {
+      throw new InvalidJobLeaseOptionsError('leaseMs must be an integer from 3 to 2147483647');
     }
 
     const rawHeartbeatMs: unknown = opts?.heartbeatMs;
@@ -98,8 +105,16 @@ export class JobSchedulerService {
    */
   async acquire(opts: JobAcquireOptions): Promise<JobAcquireResult> {
     const { leaseMs } = this.resolveLeaseTiming(opts);
-    const { code, lockKey, type } = this.resolveIdentity(opts);
+    const { code, lockKey, type, runKey, tenantId } = this.resolveIdentity(opts);
     const ownerToken = randomUUID();
+    // leaseMs is a validated positive int4, never an arbitrary SQL fragment.
+    const lease = {
+      ownerToken,
+      leaseDurationMs: leaseMs,
+      runKey,
+      startedAt: () => 'clock_timestamp()',
+      leaseExpiresAt: () => `clock_timestamp() + ${leaseMs} * INTERVAL '1 millisecond'`,
+    };
 
     // 1. Try to claim fresh (keeps TypeORM's generated id + audit columns).
     const inserted = await this.repository
@@ -112,7 +127,9 @@ export class JobSchedulerService {
         name: opts.name,
         type,
         status: JobSchedulerStatus.RUNNING,
-        ownerToken,
+        tenantId,
+        attempt: 1,
+        ...lease,
       })
       .orIgnore() // ON CONFLICT DO NOTHING
       .returning(['id'])
@@ -128,16 +145,19 @@ export class JobSchedulerService {
     const reclaimed = await this.repository
       .createQueryBuilder()
       .update(JobScheduler)
-      .set({ status: JobSchedulerStatus.RUNNING, data: null, ownerToken, modifiedAt: () => 'CURRENT_TIMESTAMP' } as never)
-      .where(
-        '"lockKey" = :lockKey AND (status = :failed OR (status = :running AND "modifiedAt" < CURRENT_TIMESTAMP - CAST(:leaseInterval AS interval)))',
-        {
-          lockKey,
-          failed: JobSchedulerStatus.FAIL,
-          running: JobSchedulerStatus.RUNNING,
-          leaseInterval: `${leaseMs} milliseconds`,
-        },
-      )
+      .set({
+        ...lease,
+        status: JobSchedulerStatus.RUNNING,
+        data: null,
+        heartbeatAt: null,
+        finishedAt: null,
+        attempt: () => '"attempt" + 1',
+      })
+      .where('"lockKey" = :lockKey AND (status = :failed OR (status = :running AND "leaseExpiresAt" <= clock_timestamp()))', {
+        lockKey,
+        failed: JobSchedulerStatus.FAIL,
+        running: JobSchedulerStatus.RUNNING,
+      })
       .returning(['id'])
       .execute();
 
@@ -147,17 +167,34 @@ export class JobSchedulerService {
 
   /** Refresh a RUNNING lease only while `lease.ownerToken` still owns it. */
   async heartbeat(lease: JobLease): Promise<boolean> {
-    return this.mutateOwnedLease(lease, { modifiedAt: () => 'CURRENT_TIMESTAMP' });
+    return this.renewLease(lease);
+  }
+
+  async renewLease(lease: JobLease): Promise<boolean> {
+    return this.mutateOwnedLease(lease, {
+      heartbeatAt: () => 'clock_timestamp()',
+      leaseExpiresAt: () => `clock_timestamp() + "leaseDurationMs" * INTERVAL '1 millisecond'`,
+    });
   }
 
   /** Mark the currently-owned RUNNING lease successful. Returns false after ownership is lost. */
   async complete(lease: JobLease, data?: Record<string, unknown>): Promise<boolean> {
-    return this.mutateOwnedLease(lease, { status: JobSchedulerStatus.SUCCESS, data: data ?? null });
+    return this.mutateOwnedLease(lease, {
+      status: JobSchedulerStatus.SUCCESS,
+      data: data ?? null,
+      finishedAt: () => 'clock_timestamp()',
+      leaseExpiresAt: null,
+    });
   }
 
   /** Mark the currently-owned RUNNING lease failed. Returns false after ownership is lost. */
   async fail(lease: JobLease, data?: Record<string, unknown>): Promise<boolean> {
-    return this.mutateOwnedLease(lease, { status: JobSchedulerStatus.FAIL, data: data ?? null });
+    return this.mutateOwnedLease(lease, {
+      status: JobSchedulerStatus.FAIL,
+      data: data ?? null,
+      finishedAt: () => 'clock_timestamp()',
+      leaseExpiresAt: null,
+    });
   }
 
   /**
@@ -173,7 +210,7 @@ export class JobSchedulerService {
       .createQueryBuilder()
       .update(JobScheduler)
       .set(set as never)
-      .where('id = :id AND "ownerToken" = :ownerToken AND status = :running', {
+      .where('id = :id AND "ownerToken" = :ownerToken AND status = :running AND "leaseExpiresAt" > clock_timestamp()', {
         id: lease.id,
         ownerToken: lease.ownerToken,
         running: JobSchedulerStatus.RUNNING,
@@ -201,7 +238,7 @@ export class JobSchedulerService {
     if (!lock.acquired) return { acquired: false };
     const lease: JobExecutionLease = { id: lock.id, ownerToken: lock.ownerToken, idempotencyKey: lock.idempotencyKey };
 
-    // Heartbeat: touch modifiedAt periodically so the lock stays within its lease window.
+    // Heartbeat: extend the persisted deadline periodically so the lock stays within its lease window.
     // Prevents a live-but-slow run from being reclaimed by another node.
     const heartbeatMs = timing.heartbeatMs;
     const heartbeat =

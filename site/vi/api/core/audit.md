@@ -34,16 +34,16 @@ export class AppAuditStrategy implements IAuditStrategy {
   onCreate(entity: any, ctx: RequestContext): void {
     if (!ctx.userId) return;
     entity.createdBy ??= ctx.userId;
-    entity.modifiedBy ??= ctx.userId;
+    entity.updatedBy ??= ctx.userId;
     const actor = ctx.custom?.actorSnapshot as UserSnapshot | undefined;
     if (actor) {
-      entity.creator ??= actor;
-      entity.modifier ??= actor;
+      entity.createdBySnapshot ??= actor;
+      entity.updatedBySnapshot ??= actor;
     }
   }
 
   onUpdate(entity: any, ctx: RequestContext): void {
-    if (ctx.userId) entity.modifiedBy = ctx.userId;
+    if (ctx.userId) entity.updatedBy = ctx.userId;
   }
 
   onSoftDelete(): void {}
@@ -53,7 +53,7 @@ AuditModule.forRoot({ strategy: AppAuditStrategy });
 ```
 
 Các hook là đồng bộ. `DefaultAuditStrategy` âm thầm bỏ qua thao tác ẩn danh, đặt
-`createdBy`/`modifiedBy`, và không điền JSON snapshot.
+`createdBy`/`updatedBy`, và không điền JSON snapshot.
 
 ## Đăng ký subscriber TypeORM {#register-the-typeorm-subscriber}
 
@@ -90,7 +90,7 @@ sau hook audit create và từ chối mọi trường scope do hook audit update
 ## Lưu ý bảo mật {#security-notes}
 
 - Giá trị actor phải đến từ danh tính request đã xác minh, không phải header thô hoặc trường DTO.
-- Tránh serialize toàn bộ object `ctx.user` vào `creator`/`modifier`; hãy ánh xạ snapshot rõ ràng,
+- Tránh serialize toàn bộ object `ctx.user` vào `createdBySnapshot`/`updatedBySnapshot`; hãy ánh xạ snapshot rõ ràng,
   có giới hạn và che thông tin xác thực/token.
 - `AuditSubscriber` không tạo event log chống giả mạo. Dùng action history hoặc audit sink
   append-only bên ngoài khi cần thuộc tính đó.

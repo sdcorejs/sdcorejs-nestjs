@@ -142,7 +142,7 @@ ID và reference được giới hạn trước khi callback chạy.
 | `uploadTemporary` managed           | `(source, originalName, context?, ownerId?, options?) => Promise<UploadedFileResult>`        |
 | `initiateUpload` / `initiateTemporaryUpload` | `(input) => Promise<InitiateUploadedFileResult>`                                     |
 | `completeUpload` / `abortUpload`    | `(id) => Promise<UploadedFileResult \| void>`                                               |
-| `resolveUrl`                        | `(id) => Promise<{ url, urlExpiredAt }>`                                                    |
+| `resolveUrl`                        | `(id) => Promise<{ url, urlExpiresAt }>`                                                    |
 | `find`                              | `(id) => Promise<UploadedFileResult>`                                                       |
 | `deleteById`                        | `(id) => Promise<void>`; abort pending hoặc delete ready qua durable cleanup                |
 | `putUploadContent`                  | `(id, buffer) => Promise<UploadedFileResult>`; chỉ local target đã xác thực                 |
@@ -212,7 +212,7 @@ hard-link/move không overwrite và xóa `pendingKey`.
 
 File public ready dùng URL ổn định với expiry null. Private S3/Spaces dùng presigned GET mới, tối đa
 một giờ; signed URL không persist hay log. Temporary mới luôn private và complete thành công ghi
-`expiredAt = completedAt + 24 elapsed hours`. Read/detail từ chối tại `now >= expiredAt` độc
+`expiresAt = completedAt + 24 elapsed hours`. Read/detail từ chối tại `now >= expiresAt` độc
 lập với cleanup và clamp signed URL cuối theo boundary đó.
 
 Upload trước tiên được persist thành một hàng ẩn có `uploadPendingAt` là activation lease trong
@@ -325,3 +325,23 @@ Các hợp đồng public tại `@sdcorejs/nestjs/features`:
 | `UploadedFilePublicationConformanceFixture` |
 | `UploadedFilePublicationConformanceFactory` |
 | `UploadedFilePublicationConformanceResult` |
+
+## File đính kèm dùng chung {#shared-attachments}
+
+`StoredFile` và `FileStorageService` dùng lại entity và service upload. Đăng ký `FileAttachment`
+và cung cấp `FileAttachmentPolicy` qua `attachmentPolicy`. Ứng dụng phải kiểm tra tài nguyên tồn tại
+và người gọi có quyền trong giao dịch được truyền vào. Dùng `FileAttachmentTarget` để định danh
+một vai trò trên một tài nguyên. Thao tác ghi còn yêu cầu quyền đánh dấu sử dụng file. Chỉ gắn
+file lâu dài đã sẵn sàng. Tải xuống cần cả liên kết còn hiệu lực và quyền đọc file.
+
+```ts
+const target = { module: 'catalog', resourceType: 'Product', resourceId: 42, role: 'gallery' };
+await files.attach({ ...target, fileId }, runner);
+await files.syncAttachments(target, [coverId, fileId], runner);
+await files.detach({ ...target, fileId }, runner);
+```
+
+`syncAttachments` thay danh sách có thứ tự cho vai trò đó. `detach` đóng liên kết và giữ nguyên
+nội dung file. `downloadAttachment` kiểm tra lại quyền mỗi lần tải. `attachmentCount` chặn xóa khi
+còn liên kết. Tiếp tục dùng API cũ cho file đã gán một chủ sở hữu đến khi ứng dụng chuyển xong dữ liệu.
+Cần chạy `FileAttachments1797100000002` cho mọi bảng upload hiện có, kể cả khi ứng dụng chỉ dùng API cũ.

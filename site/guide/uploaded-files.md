@@ -103,7 +103,7 @@ transform JSON bytes; the row retains the validated `contentType`.
 
 ## Visibility, URL, and temporary expiry {#visibility-url-and-temporary-expiry}
 
-| Ready file | Detail `url` | `urlExpiredAt` |
+| Ready file | Detail `url` | `urlExpiresAt` |
 | --- | --- | --- |
 | Public | Stable `cdnBaseUrl` or S3-compatible origin URL | `null` |
 | Private S3/Spaces | Newly generated presigned GET | At most one hour |
@@ -115,10 +115,10 @@ rejected unless `allowPublicUploads: true`. With `publicAccessMode: 'object-acl'
 `public-read`; with `'external'`, no ACL is sent and the operator must provide a reviewed bucket/CDN
 policy. A CDN hostname only controls URL construction and does not make an object public.
 
-Temporary initiate is always private and accepts neither `visibility`, `ttlSeconds`, nor `expiredAt`.
-At successful completion, `expiredAt` is set to exactly `completedAt + 24 elapsed hours`. Access is
-rejected at `now >= expiredAt` even if cleanup has not run. Its last presigned GET is clamped so the
-reported `urlExpiredAt` never exceeds file expiry.
+Temporary initiate is always private and accepts neither `visibility`, `ttlSeconds`, nor `expiresAt`.
+At successful completion, `expiresAt` is set to exactly `completedAt + 24 elapsed hours`. Access is
+rejected at `now >= expiresAt` even if cleanup has not run. Its last presigned GET is clamped so the
+reported `urlExpiresAt` never exceeds file expiry.
 
 ```ts
 const temporary = (await api.post('/uploaded-file/temporary/initiate', {
@@ -344,7 +344,7 @@ Deletion similarly marks authorized rows pending before deleting bytes and soft-
 `0 3 * * *`; it retires expired direct uploads after their in-flight safety lease, removes retained
 staging objects, retries the durable deletion outbox, and optionally purges unused legacy rows older
 than `cleanupAfterDays`. `temporaryCleanupInterval` defaults to `*/15 * * * *` and claims ready rows
-with `expiredAt <= now`. `cleanupBatchSize` defaults to 100 and is capped at 100. Enabling
+with `expiresAt <= now`. `cleanupBatchSize` defaults to 100 and is capped at 100. Enabling
 `jobScheduler: {}` adds a distributed scheduler lock; row-level CAS and idempotent storage deletion
 remain the correctness boundary across instances.
 

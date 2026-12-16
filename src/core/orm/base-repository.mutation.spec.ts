@@ -54,6 +54,6 @@ describe('mutation runner contract', () => {
     await expect(repo.import([{ id: -5 }])).rejects.toBeInstanceOf(BadRequestException);
     expect(ds.createQueryRunner).not.toHaveBeenCalled();
     expect(ds.getRepository).not.toHaveBeenCalled();
-    expect(() => new Repo(Item, ds, { idType: 'integer', logHistory: true })).toThrow(/historyRecorder/);
+    expect(() => new Repo(Item, ds, { idType: 'integer', logHistory: true })).not.toThrow();
   });
 });

@@ -33,7 +33,7 @@ Column('varchar')(Auto.prototype, 'name');
 
 class Repository extends core.BaseRepository {}
 class Service extends core.BaseService {
-  mapDTO(row) { return row && { ...row, deletable: row.name !== 'keep', restorable: true }; }
+  mapDTO(row) { return row && { ...row, canDelete: row.name !== 'keep', canRestore: true, canUpdate: row.name !== 'keep' }; }
 }
 const ds = new DataSource({
   type: 'postgres', url: url.href, entities: [Item, Auto], synchronize: false,
@@ -52,7 +52,7 @@ const scoped = tenant => new Repository(Item, ds, {
 });
 const a = scoped('A');
 const b = scoped('B');
-const svc = new Service(a, { mutationPolicy: 'strict' });
+const svc = new Service(a, { mutationPolicy: 'strict', requireCanUpdate: true });
 const error = status => reason => reason.getStatus?.() === status;
 await ds.initialize();
 try {
@@ -88,6 +88,7 @@ try {
     await assert.rejects(lock('A'), { code: '55P03' });
     assert.deepEqual(await lock('B'), [{ id: 101 }]);
   });
+  await assert.rejects(svc.update(102, { name: 'bypass', canUpdate: true }), error(403));
   await assert.rejects(svc.delete('101,102'), error(403));
   await assert.rejects(svc.softDelete('101,999'), error(404));
 
@@ -109,6 +110,7 @@ try {
     await svc.restore(101, qr);
     await svc.delete(101, qr);
     assert.equal(await svc.detail(101, { withDeleted: true }, qr), null);
+    assert.deepEqual(history.slice(-5).map(e=>e[0]), ['IMPORT','UPDATE','SOFT_DELETE','RESTORE','DELETE']);
     throw new Error('rollback outer');
   }), /rollback outer/);
   assert.equal(outer.isReleased, true);

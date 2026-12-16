@@ -53,7 +53,8 @@ npm install @sdcorejs/nestjs
 
 Version 1.4.0 adds scoped integer IDs, caller-owned transactions across service mutations,
 strict batch checks, optional soft deletion, optimistic concurrency and permission checks for
-verified sessions. See the [1.4 upgrade guide](./docs/migration-1.4.md) before installing.
+verified sessions. Existing installations using job scheduling, history or uploads need a
+PostgreSQL migration for each enabled feature. See the [1.4 upgrade guide](./docs/migration-1.4.md) before installing.
 
 ### Peer dependencies
 
@@ -612,6 +613,12 @@ scope; never log secrets or raw keys. See [cache and non-cache examples](https:/
 
 ## ORM base classes
 
+Use `createdAt`, `updatedAt` and `deletedAt` for events, `expiresAt` for a deadline and
+`createdBy` / `updatedBy` for actor IDs. `WithAudit` maps the new property names to existing columns.
+Use `canUpdate`, `canDelete` and `canRestore` for actions computed on the server. A DTO can extend
+`ActionFlags<'approve' | 'retryPayment'>` to add `canApprove` and `canRetryPayment`. Keep UI state such
+as `isEditing` separate. Enable `requireCanUpdate: true` to check a locked row before updating it.
+
 In 1.4, existing resources keep UUID detail checks, hard deletion and DTO filtering by default.
 For new resources, see the [typed example](https://github.com/sdcorejs/sdcorejs-nestjs/blob/main/examples/src/transaction.example.ts)
 and [migration notes](./docs/migration-1.4.md). A service can use `mutationPolicy: 'strict'` to
@@ -929,7 +936,7 @@ const attached = await uploads.downloadAttached(document.id, {
   prioritized so tombstones cannot starve it. Storage/finalization failures leave durable retry
   state with a one-minute future backoff so poison rows cannot monopolize bounded sweeps.
 - **Cleanup and temporary files** — new temporary uploads are always private and become inaccessible
-  at `now >= expiredAt`, where `expiredAt` is exactly `completedAt + 24 hours`; request/config TTLs
+  at `now >= expiresAt`, where `expiresAt` is exactly `completedAt + 24 hours`; request/config TTLs
   cannot override it. Private signed GET TTL is capped at one hour and clamped to temporary expiry.
   Configurable pending and temporary cron tracks default to `0 3 * * *` and `*/15 * * * *`.
   `cleanupAfterDays` remains only for the legacy unused-file age purge. Import
@@ -961,7 +968,17 @@ Run the exported `UploadedFileDirectLifecycle1785744000000` migration before ena
 uploads. It backfills existing rows conservatively as private/ready/permanent and preserves every
 legacy column. See [the migration guide](docs/migration-1.2-uploaded-file-direct-upload.md).
 
+### Shared file attachments
+
+Register `FileAttachment` and configure `attachmentPolicy` before calling `FileStorageService.attach`,
+`syncAttachments`, `detach` or `downloadAttachment`. Use the target's module, resource type, resource
+ID and role. The host verifies resource access and the file policy still applies. Detaching keeps
+bytes intact. Deletion is blocked while any active link remains.
+
 ### Action history
+
+`AuditLogService.record` accepts a resource ID, operation and business action. Use `listByResource`
+for a tenant-scoped timeline with redacted snapshots. For required history, use `logHistory: 'required'`.
 
 Records per-entity change history and reads it back. The acting user is resolved per request from
 `ContextService` (default `ctx.userId`) or a consumer `resolveActor(ctx)`.
@@ -989,7 +1006,7 @@ SdCoreModule.forRoot({
   missing or conflicting mapping fails with `MissingActionHistoryResourceTenantError`.
 - **`ActionHistoryService`** — writes require a trusted resource tenant. Reads use
   `all({ table, tableId, pageNumber, pageSize })`, always query by tenant + table path + resource ID,
-  and require an explicit `authorizeRead` decision. Missing and denied resources both return 404.
+  and require an explicit `authorizeRead` decision. Denied reads return 404. Authorized resources without events return an empty page.
 - **Snapshots** — common password/token/secret/key fields plus configured names/paths are recursively
   redacted before storage. Fixed traversal ceilings are depth 32, 10,000 nodes, and 1 MiB of UTF-8
   material; oversized snapshots throw `ActionHistorySnapshotLimitError` before persistence.
@@ -1021,12 +1038,12 @@ async syncOrders() {
 - **Canonical identity** — `code` is trimmed and bounded; `SCHEDULE` requires a non-empty per-tick
   `runKey`, while `INITIAL` forbids one. A versioned SHA-256 digest of type/code/runKey is the unique
   lock key, avoiding delimiter collisions. Invalid identity throws `InvalidJobIdentityOptionsError`.
-- **Heartbeat** — while `fn` runs, `runExclusive` uses the database clock to touch `modifiedAt`. The
+- **Heartbeat** — while `fn` runs, `runExclusive` uses the database clock to extend `leaseExpiresAt`. The
   default interval is the lower of **60 s** and one third of `leaseMs`; invalid/non-finite timing and
   enabled heartbeats at or above half the lease are rejected before SQL. Disable with
   `heartbeatMs: 0` only for jobs guaranteed to finish in < `leaseMs`.
 - **Fencing** — every acquire/reclaim rotates a UUID `ownerToken`. Heartbeat, completion, failure, and
-  release update only `{ id, ownerToken, status: RUNNING }`; a stale worker affects zero rows and
+  release require a live lease matching `{ id, ownerToken, status: RUNNING }`; a stale worker affects zero rows and
   cannot finalize a lease reclaimed by another worker. Direct calls accept a `JobLease` object.
 - **External effects** — database fencing cannot undo an email, payment, or remote write completed
   just before lease loss. Use `JobExecutionLease.idempotencyKey` in a unique transactional outbox or

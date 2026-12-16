@@ -8,7 +8,7 @@ import { WithTimestamps } from './with-timestamps';
 export const AUDIT_ENABLED_METADATA = 'sdcore:audit:enabled';
 
 /**
- * Mixin that adds `WithTimestamps` plus `createdBy`, `modifiedBy`, `creator`, `modifier`.
+ * Mixin that adds `WithTimestamps` plus `createdBy`, `updatedBy` and optional actor snapshots.
  * Marks the class with metadata `sdcore:audit:enabled = true` so `AuditSubscriber` knows
  * to invoke `IAuditStrategy.onCreate / onUpdate / onSoftDelete` on its instances.
  *
@@ -22,14 +22,36 @@ export function WithAudit<TBase extends ClassRef<object>>(Base: TBase) {
     @Column({ type: 'uuid', nullable: true, update: false })
     createdBy?: string | null;
 
-    @Column({ type: 'uuid', nullable: true })
-    modifiedBy?: string | null;
+    @Column({ type: 'uuid', name: 'modifiedBy', nullable: true })
+    updatedBy?: string | null;
 
-    @Column({ type: 'jsonb', nullable: true, update: false })
-    creator?: UserSnapshot | null;
+    @Column({ type: 'jsonb', name: 'creator', nullable: true, update: false })
+    createdBySnapshot?: UserSnapshot | null;
 
-    @Column({ type: 'jsonb', nullable: true })
-    modifier?: UserSnapshot | null;
+    @Column({ type: 'jsonb', name: 'modifier', nullable: true })
+    updatedBySnapshot?: UserSnapshot | null;
+
+    /** @deprecated Use updatedBy. */
+    get modifiedBy() {
+      return this.updatedBy;
+    }
+    set modifiedBy(value) {
+      this.updatedBy = value;
+    }
+    /** @deprecated Use createdBySnapshot. */
+    get creator() {
+      return this.createdBySnapshot;
+    }
+    set creator(value) {
+      this.createdBySnapshot = value;
+    }
+    /** @deprecated Use updatedBySnapshot. */
+    get modifier() {
+      return this.updatedBySnapshot;
+    }
+    set modifier(value) {
+      this.updatedBySnapshot = value;
+    }
   }
 
   Reflect.defineMetadata(AUDIT_ENABLED_METADATA, true, Audited);

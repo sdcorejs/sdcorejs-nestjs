@@ -77,14 +77,14 @@ export class ProductService extends BaseService<Product, ProductDto> {
       id: entity.id,
       sku: entity.sku,
       name: entity.name,
-      deletable: true,
-      restorable: Boolean(entity.deletedAt),
+      canDelete: true,
+      canRestore: Boolean(entity.deletedAt),
     };
   }
 }
 ```
 
-`deletable` and `restorable` are service-level policy flags. `delete()`, `softDelete()`, and
+`canDelete` and `canRestore` are service-level policy flags. `delete()`, `softDelete()`, and
 `restore()` act only on DTOs whose corresponding flag is true.
 
 ## Controller and actual HTTP behavior

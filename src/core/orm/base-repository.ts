@@ -5,6 +5,7 @@ import {
   type DeepPartial,
   type EntityMetadata,
   type EntityTarget,
+  type FindOptionsOrder,
   type FindOptionsSelect,
   type FindOptionsWhere,
   In,
@@ -54,8 +55,8 @@ const { isUuid } = ValidationUtilities;
 export interface BaseRepositoryOptions {
   /** UUID by default. Integer IDs are positive int4 values, including canonical decimal route parameters. */
   idType?: 'uuid' | 'integer';
-  /** When true, create/update/delete emit a {@link HistoryEntry} to the history recorder. */
-  logHistory?: boolean;
+  /** Record each mutation in its transaction. Use 'required' to reject writes when the recorder is absent. */
+  logHistory?: boolean | 'required';
   tenancyStrategy?: ITenancyStrategy;
   auditStrategy?: IAuditStrategy;
   contextService?: ContextService;
@@ -84,11 +85,7 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     protected readonly _target: EntityTarget<T>,
     protected readonly datasource: DataSource,
     protected readonly options?: BaseRepositoryOptions,
-  ) {
-    if (options?.idType === 'integer' && options.logHistory && !options.historyRecorder) {
-      throw new Error('Integer IDs need an explicit historyRecorder. The built-in action history stores UUIDs.');
-    }
-  }
+  ) {}
 
   private normalizeId(value: RepositoryId): RepositoryId {
     if (this.options?.idType === 'integer') {
@@ -312,20 +309,34 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     applyScopeToEntity(entity as Record<string, unknown>, scope, columns);
   }
 
+  /** Normalize legacy strategy output on plain TypeORM patches, where entity setters do not run. */
+  private canonicalAuditFields(entity: DeepPartial<T>): void {
+    const data = entity as Record<string, unknown>;
+    for (const [legacy, current] of [
+      ['modifiedBy', 'updatedBy'],
+      ['creator', 'createdBySnapshot'],
+      ['modifier', 'updatedBySnapshot'],
+    ]) {
+      if (!Object.hasOwn(data, legacy)) continue;
+      if (!Object.hasOwn(data, current)) data[current] = data[legacy];
+      delete data[legacy];
+    }
+  }
+
   /** Fire `IAuditStrategy.onCreate` for `WithAudit` entities when strategy is active. */
   protected fillAuditOnCreate(entity: DeepPartial<T>): void {
-    const as = this.options?.auditStrategy;
-    if (!as) return;
     if (!isAuditEnabled(this._target as ClassRef)) return;
-    as.onCreate(entity, this.ctx);
+    this.canonicalAuditFields(entity);
+    this.options?.auditStrategy?.onCreate(entity, this.ctx);
+    this.canonicalAuditFields(entity);
   }
 
   /** Fire `IAuditStrategy.onUpdate` for `WithAudit` entities when strategy is active. */
   protected fillAuditOnUpdate(entity: DeepPartial<T>): void {
-    const as = this.options?.auditStrategy;
-    if (!as) return;
     if (!isAuditEnabled(this._target as ClassRef)) return;
-    as.onUpdate(entity, this.ctx);
+    this.canonicalAuditFields(entity);
+    this.options?.auditStrategy?.onUpdate(entity, this.ctx);
+    this.canonicalAuditFields(entity);
   }
 
   // --- Internal helpers -----------------------------------------------------
@@ -587,7 +598,10 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
   /** Resolve the effective history recorder (explicit option wins over the global one). */
   private get historyRecorder(): IHistoryRecorder | undefined {
     if (!this.options?.logHistory) return undefined;
-    return this.options.historyRecorder ?? getHistoryRecorder();
+    const recorder = this.options.historyRecorder ?? getHistoryRecorder();
+    if (!recorder && (this.options.logHistory === 'required' || this.options.idType === 'integer'))
+      throw new Error('A historyRecorder is required for this resource');
+    return recorder;
   }
 
   /** Emit one history entry when `logHistory` is enabled and a recorder is available. */
@@ -656,6 +670,8 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
   }
 
   private withMutationRunner<R>(provided: QueryRunner | undefined, work: (runner: QueryRunner) => Promise<R>): Promise<R> {
+    // Check before the first statement, including caller-owned transactions.
+    if (this.options?.logHistory) void this.historyRecorder;
     return runInTransaction(this.datasource, work, provided);
   }
 
@@ -741,7 +757,9 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
         predicate = { ...where, [version]: expected, ...(deleteDateColumn ? { [deleteDateColumn.propertyName]: IsNull() } : {}) };
         patch[version] = expected + 1;
       }
-      const oldData = this.historyRecorder ? await repo.findOne({ where: predicate, withDeleted: true }) : null;
+      const oldData = this.historyRecorder
+        ? await repo.findOne({ where: predicate, withDeleted: true, lock: { mode: 'pessimistic_write' } })
+        : null;
       const scopes = this.historyRecorder
         ? await this.historyResourceScopes(repo, predicate)
         : new Map<string, Readonly<Record<string, unknown>>>();
@@ -766,7 +784,14 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     return this.withMutationRunner(qr, async (runner) => {
       const repo = this.rawRepository(runner);
       const where = this.mutationWhere(ids, 'delete');
-      const olds = this.historyRecorder ? await repo.find({ where, withDeleted: true }) : [];
+      const olds = this.historyRecorder
+        ? await repo.find({
+            where,
+            withDeleted: true,
+            order: { id: 'ASC' } as unknown as FindOptionsOrder<T>,
+            lock: { mode: 'pessimistic_write' },
+          })
+        : [];
       const scopes = this.historyRecorder
         ? await this.historyResourceScopes(repo, where)
         : new Map<string, Readonly<Record<string, unknown>>>();
@@ -782,33 +807,48 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     });
   };
 
-  softDelete = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> => {
-    assertMutationRunner(this.datasource, qr);
-    const ids = this.parseIds(id);
-    if (!ids.length) return false;
-    return this.withMutationRunner(qr, async (runner) => {
-      const repo = this.rawRepository(runner);
-      const where = this.mutationWhere(ids, 'soft-delete');
-      this.assertAffected(await repo.count({ where, withDeleted: true }), ids.length);
-      const result = await repo.softDelete(where);
-      this.assertAffected(result.affected, ids.length);
-      return true;
-    });
-  };
+  softDelete = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> =>
+    this.changeDeletedState('softDelete', id, qr);
 
-  restore = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> => {
+  restore = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> => this.changeDeletedState('restore', id, qr);
+
+  private async changeDeletedState(
+    action: 'softDelete' | 'restore',
+    id: RepositoryId | RepositoryId[],
+    qr?: QueryRunner,
+  ): Promise<boolean> {
     assertMutationRunner(this.datasource, qr);
     const ids = this.parseIds(id);
     if (!ids.length) return false;
     return this.withMutationRunner(qr, async (runner) => {
       const repo = this.rawRepository(runner);
-      const where = this.mutationWhere(ids, 'restore');
-      this.assertAffected(await repo.count({ where, withDeleted: true }), ids.length);
-      const result = await repo.restore(where);
+      const where = this.mutationWhere(ids, action === 'softDelete' ? 'soft-delete' : 'restore');
+      const before = this.historyRecorder
+        ? await repo.createQueryBuilder('e').withDeleted().where(where).orderBy('e.id', 'ASC').setLock('pessimistic_write').getMany()
+        : undefined;
+      this.assertAffected(before ? before.length : await repo.count({ where, withDeleted: true }), ids.length);
+      const result = await repo[action](where);
       this.assertAffected(result.affected, ids.length);
+      if (before) {
+        const after = await repo.find({ where, withDeleted: true });
+        const changed = new Map(after.map((row) => [String(row.id), row]));
+        const scopes = await this.historyResourceScopes(repo, where);
+        for (const previous of before) {
+          const key = String(previous.id);
+          if (!changed.has(key)) throw this.mutationNotFound();
+          await this.recordHistory(
+            action === 'restore' ? 'RESTORE' : 'SOFT_DELETE',
+            key,
+            previous,
+            changed.get(key),
+            runner,
+            scopes.get(key),
+          );
+        }
+      }
       return true;
     });
-  };
+  }
 
   import = async (entities: DeepPartial<T>[], qr?: QueryRunner): Promise<T[]> => {
     assertMutationRunner(this.datasource, qr);
@@ -830,7 +870,37 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
           .updateEntity(false)
           .returning('*')
           .execute();
-        if (result.raw) out.push(...(result.raw as T[]));
+        const rows = result.raw as Record<string, unknown>[];
+        if (!Array.isArray(rows) || rows.length !== chunk.length) throw this.mutationNotFound();
+        for (const raw of rows) {
+          // RETURNING * uses SQL names, including legacy audit columns. Hydrate once for callers and history.
+          const saved = repo.create();
+          for (const column of repo.metadata.columns) {
+            if (column.isSelect && Object.hasOwn(raw, column.databaseName)) {
+              column.setEntityValue(saved, this.datasource.driver.prepareHydratedValue(raw[column.databaseName], column));
+            }
+          }
+          out.push(saved);
+          if (this.historyRecorder) {
+            const idColumn = repo.metadata.findColumnWithPropertyName('id');
+            const id = idColumn && raw[idColumn.databaseName];
+            if (id == null) throw this.mutationNotFound();
+            const scope: Record<string, unknown> = {};
+            for (const column of this.scopedColumns(this._target)) {
+              const meta = repo.metadata.findColumnWithPropertyName(column.propertyName);
+              if (!meta || raw[meta.databaseName] === undefined) throw new MissingHistoryResourceScopeError();
+              scope[column.propertyName] = this.datasource.driver.prepareHydratedValue(raw[meta.databaseName], meta);
+            }
+            await this.recordHistory(
+              'IMPORT',
+              String(id),
+              null,
+              saved,
+              runner,
+              Object.keys(scope).length ? Object.freeze(scope) : undefined,
+            );
+          }
+        }
       }
       return out;
     });

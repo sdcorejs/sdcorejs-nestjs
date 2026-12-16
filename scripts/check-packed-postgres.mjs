@@ -28,7 +28,7 @@ try {
   const packageJson = JSON.parse(readFileSync(join(consumer, 'package.json'), 'utf8'));
   assert.equal(packageJson.name, '@sdcorejs/nestjs');
   symlinkSync(join(root, 'node_modules'), join(consumer, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-  const checks = ['check-postgres-paging.mjs', 'check-postgres-read-runner.mjs', 'check-postgres-mutations.mjs'];
+  const checks = ['check-postgres-paging.mjs', 'check-postgres-read-runner.mjs', 'check-postgres-mutations.mjs', 'check-postgres-system.mjs'];
   for (const check of checks) cpSync(join(root, 'scripts', check), join(consumer, check));
   console.log(
     JSON.stringify({ package: packageJson.name, version: packageJson.version, integrity: packed[0].integrity, shasum: packed[0].shasum }),

@@ -77,14 +77,14 @@ export class ProductService extends BaseService<Product, ProductDto> {
       id: entity.id,
       sku: entity.sku,
       name: entity.name,
-      deletable: true,
-      restorable: Boolean(entity.deletedAt),
+      canDelete: true,
+      canRestore: Boolean(entity.deletedAt),
     };
   }
 }
 ```
 
-`deletable` và `restorable` là cờ policy cấp service. `delete()`, `softDelete()` và
+`canDelete` và `canRestore` là cờ policy cấp service. `delete()`, `softDelete()` và
 `restore()` chỉ tác động lên DTO có cờ tương ứng là true.
 
 ## Controller và hành vi HTTP thực tế {#controller-and-actual-http-behavior}

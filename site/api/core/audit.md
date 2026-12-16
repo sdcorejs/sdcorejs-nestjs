@@ -34,16 +34,16 @@ export class AppAuditStrategy implements IAuditStrategy {
   onCreate(entity: any, ctx: RequestContext): void {
     if (!ctx.userId) return;
     entity.createdBy ??= ctx.userId;
-    entity.modifiedBy ??= ctx.userId;
+    entity.updatedBy ??= ctx.userId;
     const actor = ctx.custom?.actorSnapshot as UserSnapshot | undefined;
     if (actor) {
-      entity.creator ??= actor;
-      entity.modifier ??= actor;
+      entity.createdBySnapshot ??= actor;
+      entity.updatedBySnapshot ??= actor;
     }
   }
 
   onUpdate(entity: any, ctx: RequestContext): void {
-    if (ctx.userId) entity.modifiedBy = ctx.userId;
+    if (ctx.userId) entity.updatedBy = ctx.userId;
   }
 
   onSoftDelete(): void {}
@@ -53,7 +53,7 @@ AuditModule.forRoot({ strategy: AppAuditStrategy });
 ```
 
 Hooks are synchronous. `DefaultAuditStrategy` silently skips anonymous operations, sets
-`createdBy`/`modifiedBy`, and does not populate JSON snapshots.
+`createdBy`/`updatedBy`, and does not populate JSON snapshots.
 
 ## Register the TypeORM subscriber
 
@@ -91,7 +91,7 @@ after the create audit hook and rejects any scope field introduced by the update
 ## Security notes
 
 - Actor values must come from verified request identity, not raw headers or DTO fields.
-- Avoid serializing the full `ctx.user` object into `creator`/`modifier`; map an explicit bounded
+- Avoid serializing the full `ctx.user` object into `createdBySnapshot`/`updatedBySnapshot`; map an explicit bounded
   snapshot and redact credentials/tokens.
 - `AuditSubscriber` does not create a tamper-evident event log. Use action history or an external
   append-only audit sink where that property is required.

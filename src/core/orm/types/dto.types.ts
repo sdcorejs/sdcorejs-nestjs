@@ -1,12 +1,15 @@
 /**
- * Marker interface for entity DTOs returned by `BaseService.mapDTO()`.
- *
- * `deletable` / `restorable` are used by `BaseService.delete()` / `.softDelete()` / `.restore()`
- * to select eligible rows. Set each flag only when domain state permits that operation.
- * The application must also authorize the caller.
+ * Row-level actions computed by a trusted DTO mapper. Add domain verbs with
+ * `ActionFlags<'approve' | 'cancel' | 'retryPayment'>`. Absence never grants an action.
  */
-export interface Dto<TId extends string | number = string> {
+export type ActionFlags<TAction extends string> = {
+  [Action in TAction as `can${Capitalize<Action>}`]?: boolean;
+};
+
+export interface Dto<TId extends string | number = string> extends ActionFlags<'read' | 'update' | 'delete' | 'restore'> {
   id: TId;
+  /** @deprecated Use canDelete. */
   deletable?: boolean;
+  /** @deprecated Use canRestore. */
   restorable?: boolean;
 }

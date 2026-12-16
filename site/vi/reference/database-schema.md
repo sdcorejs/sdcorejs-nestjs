@@ -33,8 +33,8 @@ xóa upload tombstone.
 
 ## `action-history` {#action-history}
 
-Bảng `action-history` lưu UUID `id`, `tenantCode` non-null, `table` (tối đa 256), UUID resource
-`tableId`, actor snapshot tùy chọn, action enum `type`, `fromData`/`toData jsonb` tùy chọn, ghi chú và
+Bảng `action-history` lưu UUID `id`, `tenantCode` non-null, `table` (tối đa 256), ID tài nguyên kiểu chuỗi
+`tableId`, actor snapshot tùy chọn, mã thao tác `type`, `fromData`/`toData jsonb` tùy chọn, ghi chú và
 `createdAt`. Resource index là `(tenantCode, table, tableId, createdAt)`.
 
 `table` phải là `tablePath` TypeORM đã kèm schema và có thẩm quyền. Module ghi lịch sử;
@@ -54,3 +54,11 @@ phát hành migration do ứng dụng sở hữu: thêm cột nullable, backfill
 có thẩm quyền, xác thực, rồi thêm constraint non-null và index. Không bao giờ dựa vào
 `synchronize: true` khi triển khai production. Làm theo [migration 1.0 → 1.1](/vi/migrations/1.0-to-1.1),
 sau đó chạy [migration uploaded-file 1.1 → 1.2](/vi/migrations/1.1-to-1.2).
+
+## Trường hệ thống trong 1.4 {#system-fields-in-1-4}
+
+`WithAudit` ánh xạ `updatedBy`, `createdBySnapshot` và `updatedBySnapshot` sang các cột hiện có
+`modifiedBy`, `creator` và `modifier`. Entity upload ánh xạ `updatedAt`, `expiresAt` và `uploadExpiresAt`
+sang `modifiedAt`, `expiredAt` và `uploadExpiredAt`. Thời hạn khóa của job dùng `leaseExpiresAt`.
+Bảng `file_attachment` có khóa ngoại đến `uploaded_file` và chỉ mục duy nhất cho tổ hợp tenant,
+tài nguyên, vai trò và file còn hiệu lực. Xem [hướng dẫn nâng cấp](/vi/migrations/1.3-to-1.4).

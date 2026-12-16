@@ -3,13 +3,16 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { Readable } from 'node:stream';
 import { DateUtilities } from '@sdcorejs/utils/fns';
 import {
+  Equal,
   In,
+  Or,
   IsNull,
   LessThan,
   LessThanOrEqual,
   Not,
   type DeepPartial,
   type EntityManager,
+  type QueryRunner,
   type FindOptionsWhere,
   type QueryDeepPartialEntity,
   type Repository,
@@ -39,6 +42,9 @@ import {
   type InitiateUploadedFileResult,
 } from '../types';
 import { UploadedFile } from '../uploaded-file.entity';
+import { runInTransaction, assertMutationRunner } from '../../../core/orm/transaction';
+import { FileAttachment, type FileAttachmentPolicy, type FileAttachmentTarget } from '../file-attachment.entity';
+import { normalizeTarget, reconcileAttachments } from './file-attachment.service';
 import {
   buildStorageKey,
   buildStorageKeyForId,
@@ -353,21 +359,21 @@ export class UploadedFileService {
 
   private async activateTemporaryPendingUpload(saved: UploadedFile, access: AuthorizedAccess, expectedMarker: Date): Promise<void> {
     const completedAt = new Date();
-    const expiredAt = DateUtilities.addMilliseconds(completedAt, TEMPORARY_FILE_LIFETIME_MS);
-    if (!(expiredAt instanceof Date)) throw new Error('Uploaded-file temporary expiry failed');
+    const expiresAt = DateUtilities.addMilliseconds(completedAt, TEMPORARY_FILE_LIFETIME_MS);
+    if (!(expiresAt instanceof Date)) throw new Error('Uploaded-file temporary expiry failed');
     const result = await this.repository.update(this.pendingUploadWhere(saved, access, expectedMarker), {
       status: 'ready',
       isTemporary: true,
       uploadPendingAt: null,
       completedAt,
-      expiredAt,
+      expiresAt,
     });
     if (result.affected !== 1) throw new Error('Uploaded-file activation failed');
     saved.status = 'ready';
     saved.isTemporary = true;
     saved.uploadPendingAt = null;
     saved.completedAt = completedAt;
-    saved.expiredAt = expiredAt;
+    saved.expiresAt = expiresAt;
   }
 
   private async confirmedActiveUpload(saved: UploadedFile, access: AuthorizedAccess): Promise<UploadedFile | null> {
@@ -613,10 +619,11 @@ export class UploadedFileService {
     const generated = buildStorageKey(this.config.folder, access.scope.tenantCode, validated.originalName, namespace);
     const pending = buildStorageKeyForId(this.config.folder, access.scope.tenantCode, generated.id, validated.originalName, 'pending');
     const now = new Date();
-    const uploadExpiredAt = new Date(now.getTime() + this.config.uploadUrlTtlSeconds * 1000);
-    const uploadCleanupAt = new Date(uploadExpiredAt.getTime() + UPLOAD_ACTIVATION_LEASE_MS);
+    const uploadExpiresAt = new Date(now.getTime() + this.config.uploadUrlTtlSeconds * 1000);
+    const uploadCleanupAt = new Date(uploadExpiresAt.getTime() + UPLOAD_ACTIVATION_LEASE_MS);
     const cdn = visibility === 'public' ? this.storage.resolvePublicUrl(generated.key) : this.privateDownloadUrl(generated.id);
     const row = this.repository.create({
+      attachmentCount: 0,
       id: generated.id,
       fileName: validated.originalName,
       fileSize: toMb(validated.size),
@@ -633,8 +640,8 @@ export class UploadedFileService {
       visibility,
       status: 'pending',
       isTemporary: options.temporary,
-      uploadExpiredAt,
-      expiredAt: null,
+      uploadExpiresAt,
+      expiresAt: null,
       completedAt: null,
       disposition,
       checksum,
@@ -671,7 +678,8 @@ export class UploadedFileService {
           method: target.method,
           url: target.url,
           headers: { ...target.headers },
-          expiredAt: uploadExpiredAt,
+          expiresAt: uploadExpiresAt,
+          expiredAt: uploadExpiresAt,
         },
       };
     } catch {
@@ -703,7 +711,7 @@ export class UploadedFileService {
   private assertReadyAndUnexpired(row: UploadedFile, now = new Date()): void {
     const status = row.status ?? 'ready';
     if (status !== 'ready') throw this.notFound();
-    if (row.isTemporary === true && row.expiredAt instanceof Date && now.getTime() >= row.expiredAt.getTime()) {
+    if (row.isTemporary === true && row.expiresAt instanceof Date && now.getTime() >= row.expiresAt.getTime()) {
       throw this.gone('core.file.expired', 'Temporary file has expired');
     }
   }
@@ -712,25 +720,25 @@ export class UploadedFileService {
     return row.contentType ?? this.getContent(row.fileName).ContentType ?? 'application/octet-stream';
   }
 
-  private async resolveRowUrl(row: UploadedFile, now = new Date()): Promise<{ url: string; urlExpiredAt: Date | null }> {
+  private async resolveRowUrl(row: UploadedFile, now = new Date()): Promise<{ url: string; urlExpiresAt: Date | null }> {
     this.assertReadyAndUnexpired(row, now);
     const visibility = row.visibility ?? (this.config.publicFiles ? 'public' : 'private');
-    if (visibility === 'public') return { url: this.storage.resolvePublicUrl(row.key), urlExpiredAt: null };
-    if (this.storage.kind === 'local') return { url: this.privateDownloadUrl(row.id), urlExpiredAt: null };
+    if (visibility === 'public') return { url: this.storage.resolvePublicUrl(row.key), urlExpiresAt: null };
+    if (this.storage.kind === 'local') return { url: this.privateDownloadUrl(row.id), urlExpiresAt: null };
 
     let expiresInSeconds = Math.min(this.config.privateDownloadUrlTtlSeconds, this.config.maxPrivateDownloadUrlTtlSeconds, 60 * 60);
-    let urlExpiredAt = new Date(now.getTime() + expiresInSeconds * 1000);
-    if (row.isTemporary === true && row.expiredAt instanceof Date) {
-      const remainingMs = row.expiredAt.getTime() - now.getTime();
+    let urlExpiresAt = new Date(now.getTime() + expiresInSeconds * 1000);
+    if (row.isTemporary === true && row.expiresAt instanceof Date) {
+      const remainingMs = row.expiresAt.getTime() - now.getTime();
       if (remainingMs <= 0) throw this.gone('core.file.expired', 'Temporary file has expired');
       const remainingWholeSeconds = Math.floor(remainingMs / 1000);
       if (remainingWholeSeconds < 1) {
         // S3 signatures use whole seconds. During the final sub-second, use the protected backend
         // route so access remains available before expiry without minting a URL valid past it.
-        return { url: this.privateDownloadUrl(row.id), urlExpiredAt: row.expiredAt };
+        return { url: this.privateDownloadUrl(row.id), urlExpiresAt: row.expiresAt };
       }
       expiresInSeconds = Math.min(expiresInSeconds, remainingWholeSeconds);
-      urlExpiredAt = new Date(now.getTime() + expiresInSeconds * 1000);
+      urlExpiresAt = new Date(now.getTime() + expiresInSeconds * 1000);
     }
     try {
       const url = await this.storage.createDownloadUrl({
@@ -740,17 +748,18 @@ export class UploadedFileService {
         contentDisposition: contentDisposition(row.fileName, row.disposition ?? 'attachment'),
         downloadUrl: this.privateDownloadUrl(row.id),
       });
-      return { url, urlExpiredAt };
+      return { url, urlExpiresAt };
     } catch {
       throw this.notFound();
     }
   }
 
-  private uploadedFileResult(row: UploadedFile, resolved: { url: string | null; urlExpiredAt: Date | null }): UploadedFileResult {
+  private uploadedFileResult(row: UploadedFile, resolved: { url: string | null; urlExpiresAt: Date | null }): UploadedFileResult {
     return {
       id: row.id,
       fileName: row.fileName,
       originalName: row.fileName,
+      sizeBytes: row.sizeBytes ?? null,
       fileSize: row.fileSize ?? toMb(row.sizeBytes ?? 0),
       size: row.sizeBytes ?? Math.max(0, Math.round((row.fileSize ?? 0) * 1024 * 1024)),
       key: row.key,
@@ -760,7 +769,9 @@ export class UploadedFileService {
       status: row.status ?? 'ready',
       isTemporary: row.isTemporary === true,
       completedAt: row.completedAt ?? null,
-      expiredAt: row.expiredAt ?? null,
+      expiresAt: row.expiresAt ?? null,
+      expiredAt: row.expiresAt ?? null,
+      urlExpiredAt: resolved.urlExpiresAt,
       disposition: row.disposition ?? 'attachment',
       ...resolved,
     };
@@ -802,8 +813,8 @@ export class UploadedFileService {
     const now = new Date();
     if (
       !row.pendingKey ||
-      !(row.uploadExpiredAt instanceof Date) ||
-      (row.status === 'pending' && now.getTime() >= row.uploadExpiredAt.getTime())
+      !(row.uploadExpiresAt instanceof Date) ||
+      (row.status === 'pending' && now.getTime() >= row.uploadExpiresAt.getTime())
     ) {
       throw this.badRequest('core.file.upload-expired', 'File upload has expired');
     }
@@ -897,8 +908,8 @@ export class UploadedFileService {
     }
 
     const completedAt = new Date();
-    const expiredAt = row.isTemporary ? DateUtilities.addMilliseconds(completedAt, TEMPORARY_FILE_LIFETIME_MS) : null;
-    if (row.isTemporary && !(expiredAt instanceof Date)) {
+    const expiresAt = row.isTemporary ? DateUtilities.addMilliseconds(completedAt, TEMPORARY_FILE_LIFETIME_MS) : null;
+    if (row.isTemporary && !(expiresAt instanceof Date)) {
       throw this.badRequest('core.file.upload-failed', 'File upload failed');
     }
     let finalized: { affected?: number | null };
@@ -909,7 +920,7 @@ export class UploadedFileService {
           status: 'ready',
           uploadPendingAt: null,
           completedAt,
-          expiredAt,
+          expiresAt,
           etag: finalObject!.etag,
           ...(finalObject!.checksum ? { checksum: finalObject!.checksum } : {}),
           ...(this.storage.kind === 'local' ? { pendingKey: null } : {}),
@@ -933,7 +944,7 @@ export class UploadedFileService {
     row.status = 'ready';
     row.uploadPendingAt = null;
     row.completedAt = completedAt;
-    row.expiredAt = expiredAt;
+    row.expiresAt = expiresAt;
     row.etag = finalObject!.etag;
     if (finalObject!.checksum) row.checksum = finalObject!.checksum;
     if (this.storage.kind === 'local') row.pendingKey = null;
@@ -961,9 +972,10 @@ export class UploadedFileService {
   }
 
   /** Resolve a ready object's public, protected-local, or time-bounded private URL. */
-  async resolveUrl(id: string): Promise<{ url: string; urlExpiredAt: Date | null }> {
+  async resolveUrl(id: string): Promise<{ url: string; urlExpiresAt: Date | null; urlExpiredAt: Date | null }> {
     const row = await this.findAuthorized(id, 'read');
-    return this.resolveRowUrl(row);
+    const result = await this.resolveRowUrl(row);
+    return { ...result, urlExpiredAt: result.urlExpiresAt };
   }
 
   /** Accept bytes at the provider-neutral local upload target, then run normal completion. */
@@ -973,8 +985,8 @@ export class UploadedFileService {
     if (
       row.status !== 'pending' ||
       !row.pendingKey ||
-      !(row.uploadExpiredAt instanceof Date) ||
-      Date.now() >= row.uploadExpiredAt.getTime()
+      !(row.uploadExpiresAt instanceof Date) ||
+      Date.now() >= row.uploadExpiresAt.getTime()
     ) {
       throw this.badRequest('core.file.upload-expired', 'File upload has expired');
     }
@@ -1198,6 +1210,7 @@ export class UploadedFileService {
     const cdn = this.config.publicFiles ? this.storage.publicUrl(generated.key) : this.privateDownloadUrl(generated.id);
     const activationMarker = new Date(Date.now() + UPLOAD_ACTIVATION_LEASE_MS);
     const row = this.repository.create({
+      attachmentCount: 0,
       id: generated.id,
       fileName: validated.originalName,
       fileSize: toMb(buffer.byteLength),
@@ -1262,7 +1275,12 @@ export class UploadedFileService {
       return this.uploadTemporaryLegacy(source as Buffer, fileName, contextOrLegacyOptions as UploadedFileUploadOptions | undefined);
     }
     const runtimeOptions = options as (UploadedFileTemporaryUploadOptions & Record<string, unknown>) | undefined;
-    if (runtimeOptions?.visibility !== undefined || runtimeOptions?.expiredAt !== undefined || runtimeOptions?.ttlSeconds !== undefined) {
+    if (
+      runtimeOptions?.visibility !== undefined ||
+      runtimeOptions?.expiresAt !== undefined ||
+      runtimeOptions?.expiredAt !== undefined ||
+      runtimeOptions?.ttlSeconds !== undefined
+    ) {
       throw this.badRequest('core.file.invalid-temporary-options', 'Temporary file visibility and lifetime cannot be overridden');
     }
     return this.uploadManaged(
@@ -1280,7 +1298,7 @@ export class UploadedFileService {
    *
    * This compatibility overload retains its historical positive-cleanup configuration gate and
    * `{ key, cdn }` result. Like managed temporary uploads, it is private, persists hidden pending
-   * state before storage I/O, and atomically activates with `expiredAt = completedAt + 24h`. Any
+   * state before storage I/O, and atomically activates with `expiresAt = completedAt + 24h`. Any
    * failed write or activation retains durable cleanup state. Requires authorized `create` access
    * for the current tenant/owner scope.
    */
@@ -1317,6 +1335,7 @@ export class UploadedFileService {
     const cdn = this.privateDownloadUrl(generated.id);
     const activationMarker = new Date(Date.now() + UPLOAD_ACTIVATION_LEASE_MS);
     const row = this.repository.create({
+      attachmentCount: 0,
       id: generated.id,
       fileName: validated.originalName,
       fileSize: toMb(buffer.byteLength),
@@ -1331,8 +1350,8 @@ export class UploadedFileService {
       visibility: 'private',
       status: 'pending',
       isTemporary: true,
-      uploadExpiredAt: null,
-      expiredAt: null,
+      uploadExpiresAt: null,
+      expiresAt: null,
       completedAt: null,
       disposition: 'attachment',
       checksum: null,
@@ -1459,6 +1478,7 @@ export class UploadedFileService {
         id: resourceId,
         tenantCode: scope.tenantCode,
         isUsed: true,
+        attachmentCount: 0,
         module: normalizedAttachment.module,
         entity: normalizedAttachment.entity,
         entityId: normalizedAttachment.entityId,
@@ -1488,7 +1508,7 @@ export class UploadedFileService {
   async find(id: string): Promise<UploadedFileResult> {
     const { row } = await this.findLifecycleAuthorized(id, 'read');
     if ((row.status ?? 'ready') !== 'ready') {
-      return this.uploadedFileResult(row, { url: null, urlExpiredAt: null });
+      return this.uploadedFileResult(row, { url: null, urlExpiresAt: null });
     }
     return this.toUploadedFileResult(row);
   }
@@ -1507,6 +1527,104 @@ export class UploadedFileService {
     if (result.affected !== 1) throw this.notFound();
   }
 
+  /** Bind one ready permanent file. Resource authorization is mandatory even for its uploader. */
+  async attach(input: FileAttachmentTarget & { fileId: string }, transaction?: QueryRunner): Promise<void> {
+    return this.updateLinks('attach', input, [input?.fileId], transaction);
+  }
+
+  /** Remove only the specified binding. Other links and the underlying object survive. */
+  async detach(input: FileAttachmentTarget & { fileId: string }, transaction?: QueryRunner): Promise<void> {
+    return this.updateLinks('detach', input, [input?.fileId], transaction);
+  }
+
+  async syncAttachments(target: FileAttachmentTarget, fileIds: readonly string[], transaction?: QueryRunner): Promise<void> {
+    return this.updateLinks('sync', target, fileIds, transaction);
+  }
+
+  private async authorizeAttachment(
+    policy: FileAttachmentPolicy,
+    request: Parameters<FileAttachmentPolicy>[0],
+    runner: QueryRunner,
+  ): Promise<void> {
+    try {
+      if ((await policy(request, runner)) === true) return;
+    } catch {
+      // Do not expose resource policy details to the caller.
+    }
+    throw this.notFound();
+  }
+
+  private async updateLinks(
+    operation: 'attach' | 'detach' | 'sync',
+    input: FileAttachmentTarget,
+    fileIds: readonly string[],
+    transaction?: QueryRunner,
+  ): Promise<void> {
+    const policy = this.config.attachmentPolicy;
+    if (!policy) throw this.notFound();
+    const target = Object.freeze(normalizeTarget(input));
+    const requested = [...new Set(this.batchIds(fileIds).map((id) => id.toLowerCase()))];
+    const context = this.currentContext();
+    const scope = Object.freeze(this.resolveScope(context));
+    await runInTransaction(
+      this.repository.manager.connection,
+      async (runner) => {
+        await this.authorizeAttachment(policy, { operation, context, scope, target, fileIds: [...requested] }, runner);
+        await reconcileAttachments(runner, target, operation, requested, scope.tenantCode, scope.userId, async (ids) => {
+          const access = await this.authorize('mark-used', ids);
+          if (
+            access.scope.userId !== scope.userId ||
+            access.scope.tenantCode !== scope.tenantCode ||
+            access.scope.departmentCode !== scope.departmentCode
+          )
+            throw this.notFound();
+          return this.where(access);
+        });
+      },
+      transaction,
+    );
+  }
+
+  async downloadAttachment(input: FileAttachmentTarget & { fileId: string }): Promise<{ stream: Readable; fileName: string }> {
+    const policy = this.config.attachmentPolicy;
+    if (!policy) throw this.notFound();
+    const target = Object.freeze(normalizeTarget(input));
+    const fileId = this.resourceId(input.fileId).toLowerCase();
+    const access = await this.authorize('read', [fileId]);
+    const { scope, context } = access;
+    const row = await runInTransaction(this.repository.manager.connection, async (runner) => {
+      await this.authorizeAttachment(policy, { operation: 'download', scope, context, target, fileIds: [fileId] }, runner);
+      const link = await runner.manager
+        .getRepository(FileAttachment)
+        .findOneBy({ ...target, tenantId: scope.tenantCode, fileId, detachedAt: IsNull() });
+      if (!link) throw this.notFound();
+      const file = await runner.manager.getRepository(UploadedFile).findOneBy({
+        ...this.where(access),
+        id: fileId,
+        isTemporary: false,
+        status: 'ready',
+      });
+      if (!file) throw this.notFound();
+      this.assertReadyAndUnexpired(file);
+      return file;
+    });
+    try {
+      return { stream: await this.storage.download(row.key), fileName: row.fileName };
+    } catch {
+      throw this.notFound();
+    }
+  }
+
+  /** Legacy ownership can be filled once. Never move an assigned file to a different resource. */
+  private assignmentWhere(access: AuthorizedAccess, ids: readonly string[], meta: UploadedFileMeta): FindOptionsWhere<UploadedFile> {
+    const where = this.where(access, { id: In(ids), attachmentCount: 0 });
+    for (const field of ['module', 'entity', 'entityId', 'type'] as const) {
+      const value = meta[field];
+      if (value) where[field] = Or(IsNull(), Equal(value));
+    }
+    return where;
+  }
+
   private async mutateIdsWithManager(
     manager: EntityManager,
     access: AuthorizedAccess,
@@ -1514,7 +1632,7 @@ export class UploadedFileService {
     meta: UploadedFileMeta,
   ): Promise<void> {
     const repository = manager.getRepository(UploadedFile);
-    const criteria = this.where(access, { id: In(ids) });
+    const criteria = this.assignmentWhere(access, ids, meta);
     const rows = await repository.find({ where: criteria, select: { id: true } });
     if (rows.length !== ids.length) throw this.notFound();
     const result = await repository.update(criteria, { isUsed: true, ...meta });
@@ -1532,7 +1650,9 @@ export class UploadedFileService {
     if (!unique.length) return;
     const access = await this.authorize('mark-used', unique);
     const safeMeta = this.normalizeMeta(meta);
-    if (manager) {
+    if (manager !== undefined) {
+      if (!manager?.queryRunner || manager.queryRunner.manager !== manager) throw new Error('An active transaction manager is required');
+      assertMutationRunner(this.repository.manager.connection, manager.queryRunner);
       await this.mutateIdsWithManager(manager, access, unique, safeMeta);
       return;
     }
@@ -1551,10 +1671,14 @@ export class UploadedFileService {
     const rows = await repository.find({
       where: [this.where(access, { key: In(unique) }), this.where(access, { cdn: In(unique) })],
     });
-    const matched = new Set<string>();
+    const matched = new Map<string, string>();
     for (const row of rows) {
-      if (unique.includes(row.key)) matched.add(row.key);
-      if (unique.includes(row.cdn)) matched.add(row.cdn);
+      for (const reference of [row.key, row.cdn]) {
+        if (!unique.includes(reference)) continue;
+        // Uniqueness on each column separately cannot exclude cross-column collisions.
+        if (matched.has(reference) && matched.get(reference) !== row.id) throw this.notFound();
+        matched.set(reference, row.id);
+      }
     }
     if (matched.size !== unique.length) throw this.notFound();
     return rows;
@@ -1569,17 +1693,21 @@ export class UploadedFileService {
    * reference failed.
    */
   async useFiles(references: string[], entity?: string, entityId?: string): Promise<void> {
-    const unique = this.batchReferences(references);
-    if (!unique.length) return;
+    await this.markReferencesUsed(this.batchReferences(references), entity, entityId);
+  }
+
+  private async markReferencesUsed(unique: string[], entity?: string, entityId?: string): Promise<UploadedFile[]> {
+    if (!unique.length) return [];
     const access = await this.authorize('mark-used', [], unique);
     const safeMeta = this.normalizeMeta({ entity, entityId });
-    await this.repository.manager.transaction(async (manager) => {
+    return this.repository.manager.transaction(async (manager) => {
       const repository = manager.getRepository(UploadedFile);
       const rows = await this.rowsForReferences(repository, access, unique);
       const ids = rows.map(({ id }) => id);
-      const criteria = this.where(access, { id: In(ids) });
+      const criteria = this.assignmentWhere(access, ids, safeMeta);
       const result = await repository.update(criteria, { isUsed: true, ...safeMeta });
       if (result.affected !== ids.length) throw this.notFound();
+      return rows;
     });
   }
 
@@ -1600,7 +1728,7 @@ export class UploadedFileService {
       const repository = manager.getRepository(UploadedFile);
       const authorized = await this.rowsForReferences(repository, access, unique);
       const ids = authorized.map(({ id }) => id);
-      const result = await repository.update(this.where(access, { id: In(ids) }), { deletionPendingAt: claim });
+      const result = await repository.update(this.where(access, { id: In(ids), attachmentCount: 0 }), { deletionPendingAt: claim });
       if (result.affected !== ids.length) throw this.notFound();
       for (const row of authorized) row.deletionPendingAt = claim;
       return authorized;
@@ -1628,6 +1756,7 @@ export class UploadedFileService {
       const result = await repository.update(
         {
           ...this.lifecycleWhere(access, resourceId),
+          attachmentCount: 0,
           uploadPendingAt: current.uploadPendingAt ?? IsNull(),
           status: current.status,
         },
@@ -1658,9 +1787,10 @@ export class UploadedFileService {
   async changeFiles(olds: string[], news: string[], entity?: string, entityId?: string): Promise<void> {
     const oldReferences = this.batchReferences(olds);
     const newReferences = this.batchReferences(news);
-    await this.useFiles(newReferences, entity, entityId);
-    const removed = oldReferences.filter((value) => !newReferences.includes(value));
-    await this.delete(removed);
+    const kept = await this.markReferencesUsed(newReferences, entity, entityId);
+    // Resolve both immutable aliases of each authorized file before authorizing any removal.
+    const retainedReferences = new Set(kept.flatMap((row) => [row.key, row.cdn]));
+    await this.delete(oldReferences.filter((value) => !retainedReferences.has(value)));
   }
 
   private async finalizePendingRows(rows: readonly UploadedFile[], claim: Date, access?: AuthorizedAccess): Promise<number> {
@@ -1732,14 +1862,14 @@ export class UploadedFileService {
         {
           status: In(['pending', 'completing']),
           pendingKey: Not(IsNull()),
-          uploadExpiredAt: LessThanOrEqual(now),
+          uploadExpiresAt: LessThanOrEqual(now),
           uploadPendingAt: LessThanOrEqual(now),
           deletionPendingAt: IsNull(),
         },
         {
           status: In(['pending', 'completing']),
           pendingKey: Not(IsNull()),
-          uploadExpiredAt: LessThanOrEqual(now),
+          uploadExpiresAt: LessThanOrEqual(now),
           uploadPendingAt: LessThanOrEqual(now),
           deletionPendingAt: LessThan(now),
         },
@@ -1794,11 +1924,11 @@ export class UploadedFileService {
       where: {
         status: 'ready',
         pendingKey: Not(IsNull()),
-        uploadExpiredAt: LessThanOrEqual(now),
+        uploadExpiresAt: LessThanOrEqual(now),
         deletedAt: IsNull(),
         deletionPendingAt: IsNull(),
       },
-      order: { uploadExpiredAt: 'ASC' },
+      order: { uploadExpiresAt: 'ASC' },
       take: this.systemDeletionLimit(limit),
     });
     let cleaned = 0;
@@ -1821,7 +1951,7 @@ export class UploadedFileService {
 
   /**
    * Claim and delete expired ready temporary files. Expiry enforcement does not depend on this
-   * sweep; reads already fail at `now >= expiredAt`. Claims are exact CAS writes and failures remain
+   * sweep; reads already fail at `now >= expiresAt`. Claims are exact CAS writes and failures remain
    * in the durable deletion outbox for another instance/run.
    *
    * @internal Trusted maintenance boundary; performs no request authorization.
@@ -1832,23 +1962,23 @@ export class UploadedFileService {
       where: {
         status: 'ready',
         isTemporary: true,
-        expiredAt: LessThanOrEqual(now),
+        expiresAt: LessThanOrEqual(now),
         deletedAt: IsNull(),
         uploadPendingAt: IsNull(),
         deletionPendingAt: IsNull(),
       },
-      order: { expiredAt: 'ASC' },
+      order: { expiresAt: 'ASC' },
       take: this.systemDeletionLimit(limit),
     });
     let finalized = 0;
     for (const row of rows) {
-      const claim = this.nextDeletionClaim(row.expiredAt ?? undefined);
+      const claim = this.nextDeletionClaim(row.expiresAt ?? undefined);
       const claimed = await this.repository.update(
         {
           id: row.id,
           status: 'ready',
           isTemporary: true,
-          expiredAt: row.expiredAt ?? IsNull(),
+          expiresAt: row.expiresAt ?? IsNull(),
           deletedAt: IsNull(),
           uploadPendingAt: IsNull(),
           deletionPendingAt: IsNull(),
@@ -2025,6 +2155,7 @@ export class UploadedFileService {
         uploadPendingAt: IsNull(),
         deletionPendingAt: IsNull(),
         isUsed: false,
+        attachmentCount: 0,
         isTemporary: false,
         createdAt: LessThan(cutoff),
       };

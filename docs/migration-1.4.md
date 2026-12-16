@@ -19,12 +19,49 @@ pins the older archives, align those direct dependencies with the new package's 
 the same change. Check the lockfile and run the application's own integration tests. Avoid
 `--legacy-peer-deps`, duplicated ORM instances and forced resolution.
 
+## Upgrade the system tables
+
+Back up the database, stop old writers, drain workers and reconcile abandoned runs first. On
+existing PostgreSQL tables, run the matching migrations from `@sdcorejs/nestjs/features` in the
+host DataSource inside transactions. Keep `synchronize: false` in production. For a new database,
+generate a baseline from the current entities. Run only the migrations for tables you already use.
+
+| Existing table | Migration | Change |
+| --- | --- | --- |
+| `job-scheduler` | `JobRunLease1797100000000` | Stores deadlines, tenant, attempt and execution times. Blocks while a row is `RUNNING`. |
+| `action-history` | `AuditLogResources1797100000001` | Converts resource and actor UUIDs to text and adds event metadata. The event primary key remains UUID. |
+| `uploaded_file` | `FileAttachments1797100000002` | Adds `attachmentCount` and `file_attachment`. Required even if the new policy is off. |
+
+Preserve single-owner assignments. The migration cannot infer authoritative resource ownership
+or roles. When converting them, verify the owner and update the active links and counts in the
+same transaction. Stop all writers again before a rollback. The down migrations reject incompatible
+data. Reconcile new job runs, audit events and attachments first, or restore a consistent backup.
+
+## Property names and action flags
+
+Use canonical TypeORM paths for queries, raw object updates and serialization. Existing database
+column names stay in place. Legacy accessors work on loaded instances. A plain JSON object does
+not include prototype getters. `import()` now returns entities with mapped property names and excludes
+`select: false` values. Map response DTOs explicitly if clients still need the old keys. File service
+results retain their old expiration keys alongside the canonical deadlines.
+
+| Previous property | Current property |
+| --- | --- |
+| `modifiedAt`, `modifiedBy` | `updatedAt`, `updatedBy` |
+| `creator`, `modifier` | `createdBySnapshot`, `updatedBySnapshot` |
+| `expiredAt`, `uploadExpiredAt`, `urlExpiredAt` | `expiresAt`, `uploadExpiresAt`, `urlExpiresAt` |
+| `deletable`, `restorable` | `canDelete`, `canRestore` |
+
+An event uses the past tense, such as `createdAt` or `deletedAt`. A deadline uses `expiresAt`
+even after that instant has passed. Use `canUpdate` for permission to save a change and `isEditable`
+for presentation state. Set `requireCanUpdate: true` on the service after updating its trusted DTO
+mapper. Host code enforces domain actions such as `canApprove`.
+
 ## Adopt one resource at a time
 
 Existing controllers retain four routes, UUID detail validation, hard delete, filtered DTO
 batches and HTTP 200 with `{ data: null }` for delete. That response alone cannot distinguish
-an empty filtered batch from deletion. Existing schemas and the ordinary `update` method
-continue to work. No migration runs automatically.
+an empty filtered batch from deletion. The ordinary `update` method remains available. Existing feature tables require host migrations before starting 1.4.
 
 - Set `mutationPolicy: 'strict'` on `BaseService` for resources where every requested DTO must
   permit the operation. Missing rows return 404, a denied DTO returns 403 and a write reporting
@@ -33,14 +70,13 @@ continue to work. No migration runs automatically.
   concurrency guarantee. Without it the service enforces the policy on the returned snapshot.
 - Set `deleteMode: 'soft'` on `BaseController` to delegate the existing DELETE route to the
   service's soft delete. Add a nullable `@DeleteDateColumn()` via migration first. Define
-  `deletable` and `restorable` from domain state and enforce caller permissions separately.
+  `canDelete` and `canRestore` from domain state and enforce caller permissions separately.
 - To adopt `idType: 'integer'`, declare an integer primary property named `id`. Accepted IDs are
   1 through 2147483647 or canonical decimal strings. ID searches are exact. Explicit creates
   insert a new row and fail on duplicate keys. Each other primary column must be a required
   `@Scoped()` property resolved to one scalar. General composite keys, bigint and arbitrary
   business codes need a dedicated adapter. Keep `Dto` for string IDs or use `Dto<number>`.
-  The built-in history table uses UUIDs. For integer history, supply an explicit `historyRecorder`
-  that persists decimal string keys and the resource scope using the provided runner.
+  Integer history requires a registered recorder. The migrated `AuditLogService` stores decimal strings and trusted resource scope using the caller's runner.
 - To protect an update, migrate and backfill a top-level `@VersionColumn()` first. Pass the
   client's last observed version to `updateVersioned`. Allowed versions are integers from
   0 through 2147483646. A successful conditional write increments once. Stale, archived,

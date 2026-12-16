@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, DeleteDateColumn, Entity, Generated, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
+import { Check, Column, CreateDateColumn, DeleteDateColumn, Entity, Generated, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 import type { UploadedFileDisposition, UploadedFileStatus, UploadedFileVisibility } from './types';
 
 /**
@@ -11,11 +11,12 @@ import type { UploadedFileDisposition, UploadedFileStatus, UploadedFileVisibilit
  * `UploadedFile<MyExtra>` in your own code; the lib's repository/service default to a loose record.
  */
 @Entity('uploaded_file')
+@Check('CHK_uploaded_file_attachment_count', '"attachmentCount" >= 0')
 @Index('IDX_uploaded_file_tenant_owner_lookup', ['tenantCode', 'departmentCode', 'userId', 'id'])
 @Index('IDX_uploaded_file_upload_pending', ['uploadPendingAt'])
 @Index('IDX_uploaded_file_deletion_pending', ['deletionPendingAt'])
-@Index('IDX_uploaded_file_pending_cleanup', ['status', 'uploadExpiredAt'])
-@Index('IDX_uploaded_file_temporary_cleanup', ['isTemporary', 'status', 'expiredAt'])
+@Index('IDX_uploaded_file_pending_cleanup', ['status', 'uploadExpiresAt'])
+@Index('IDX_uploaded_file_temporary_cleanup', ['isTemporary', 'status', 'expiresAt'])
 @Index('IDX_uploaded_file_tenant_owner_status', ['tenantCode', 'departmentCode', 'userId', 'status'])
 export class UploadedFile<TExtraData = Record<string, unknown>> {
   @PrimaryColumn({ type: 'uuid' })
@@ -61,6 +62,10 @@ export class UploadedFile<TExtraData = Record<string, unknown>> {
   @Column({ type: 'boolean', default: false, nullable: true })
   isUsed!: boolean;
 
+  /** Maintained under a row lock with active FileAttachment links. */
+  @Column({ type: 'integer', default: 0 })
+  attachmentCount!: number;
+
   @Column({ type: 'varchar', length: 16, default: 'private' })
   visibility!: UploadedFileVisibility;
 
@@ -72,12 +77,12 @@ export class UploadedFile<TExtraData = Record<string, unknown>> {
   isTemporary!: boolean;
 
   /** Expiry of the pending PUT authorization, distinct from temporary-file expiry. */
-  @Column({ type: 'timestamptz', nullable: true })
-  uploadExpiredAt!: Date | null;
+  @Column({ type: 'timestamptz', name: 'uploadExpiredAt', nullable: true })
+  uploadExpiresAt!: Date | null;
 
   /** Exactly completedAt + 24 hours for temporary files; null for permanent files. */
-  @Column({ type: 'timestamptz', nullable: true })
-  expiredAt!: Date | null;
+  @Column({ type: 'timestamptz', name: 'expiredAt', nullable: true })
+  expiresAt!: Date | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   completedAt!: Date | null;
@@ -123,9 +128,52 @@ export class UploadedFile<TExtraData = Record<string, unknown>> {
   @CreateDateColumn()
   createdAt!: Date;
 
-  @UpdateDateColumn()
-  modifiedAt!: Date;
+  @UpdateDateColumn({ name: 'modifiedAt' })
+  updatedAt!: Date;
 
   @DeleteDateColumn()
-  deletedAt!: Date;
+  deletedAt!: Date | null;
+
+  /** @deprecated Use updatedAt. */
+  get modifiedAt() {
+    return this.updatedAt;
+  }
+  set modifiedAt(value) {
+    this.updatedAt = value;
+  }
+
+  /** @deprecated Use expiresAt. */
+  get expiredAt() {
+    return this.expiresAt;
+  }
+  set expiredAt(value) {
+    this.expiresAt = value;
+  }
+
+  /** @deprecated Use uploadExpiresAt. */
+  get uploadExpiredAt() {
+    return this.uploadExpiresAt;
+  }
+  set uploadExpiredAt(value) {
+    this.uploadExpiresAt = value;
+  }
+
+  get originalName() {
+    return this.fileName;
+  }
+  get storageKey() {
+    return this.key;
+  }
+  get stagingKey() {
+    return this.pendingKey;
+  }
+  get uploadedBy() {
+    return this.userId;
+  }
+  get tenantId() {
+    return this.tenantCode;
+  }
+  get metadata() {
+    return this.extraData;
+  }
 }

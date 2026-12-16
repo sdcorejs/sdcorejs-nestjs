@@ -8,8 +8,8 @@ Two related mechanisms serve different purposes:
 ## Audit columns
 
 `WithTimestamps(BaseEntity)` adds `createdAt`, `updatedAt`, and `deletedAt`.
-`WithAudit(BaseEntity)` includes those columns plus `createdBy`, `modifiedBy`, `creator`, and
-`modifier`.
+`WithAudit(BaseEntity)` includes those columns plus `createdBy`, `updatedBy`, `createdBySnapshot`, and
+`updatedBySnapshot`.
 
 ```ts
 import { Column, Entity } from 'typeorm';
@@ -22,8 +22,8 @@ export class Customer extends WithAudit(BaseEntity) {
 }
 ```
 
-The default audit strategy fills `createdBy` and `modifiedBy` from `ContextService.userId`. It
-does not invent domain-shaped user snapshots for jsonb `creator` and `modifier` columns.
+The default audit strategy fills `createdBy` and `updatedBy` from `ContextService.userId`. It
+does not invent domain-shaped user snapshots for jsonb `createdBySnapshot` and `updatedBySnapshot` columns.
 
 ## Custom strategy
 
@@ -41,19 +41,19 @@ export class AppAuditStrategy implements IAuditStrategy {
   onCreate(entity: DeepPartial<Record<string, unknown>>, context: RequestContext): void {
     if (!context.userId) return;
     entity.createdBy = context.userId;
-    entity.modifiedBy = context.userId;
+    entity.updatedBy = context.userId;
     const principal = context.user as { email?: string; displayName?: string } | undefined;
     const snapshot: UserSnapshot = {
       id: context.userId,
       username: principal?.email ?? context.userId,
       fullName: principal?.displayName ?? '',
     };
-    entity.creator = snapshot;
-    entity.modifier = snapshot;
+    entity.createdBySnapshot = snapshot;
+    entity.updatedBySnapshot = snapshot;
   }
 
   onUpdate(entity: DeepPartial<Record<string, unknown>>, context: RequestContext): void {
-    if (context.userId) entity.modifiedBy = context.userId;
+    if (context.userId) entity.updatedBy = context.userId;
   }
 
   onSoftDelete(): void {}

@@ -126,6 +126,17 @@ describe('JobSchedulerService', () => {
       expect(repo.createQueryBuilder).not.toHaveBeenCalled();
     });
 
+    it('isolates tenants, keeps the global key stable and rejects invalid namespaces', async () => {
+      const repo = makeRepo({ insert: [{ id: 'j1' }] });
+      const svc = new JobSchedulerService(repo);
+      const opts = { code: 'sync', runKey: '2026-01' };
+      const keys = await Promise.all(
+        [undefined, 'a', 'b'].map(async (tenantId) => (await svc.acquire({ ...opts, tenantId })).idempotencyKey),
+      );
+      expect(new Set(keys).size).toBe(3);
+      await expect(svc.acquire({ ...opts, tenantId: ' ' })).rejects.toBeInstanceOf(InvalidJobIdentityOptionsError);
+      await expect(svc.acquire({ ...opts, leaseMs: 2147483648 })).rejects.toBeInstanceOf(InvalidJobLeaseOptionsError);
+    });
     it('does not collide for tuples that shared the legacy colon-concatenated key', async () => {
       const repo = makeRepo({ insert: [{ id: 'j1' }] });
       const svc = new JobSchedulerService(repo);
@@ -163,8 +174,12 @@ describe('JobSchedulerService', () => {
       expect(res).toMatchObject({ acquired: true, id: 'jStale', ownerToken: expect.any(String), idempotencyKey: expect.any(String) });
       const whereParams = repo.__builders[1].where.mock.calls[0][1];
       expect(whereParams).toMatchObject({ failed: JobSchedulerStatus.FAIL, running: JobSchedulerStatus.RUNNING });
-      expect(whereParams.leaseInterval).toBe('1000 milliseconds');
-      expect(repo.__builders[1].where.mock.calls[0][0]).toContain('CURRENT_TIMESTAMP');
+      expect(whereParams).not.toHaveProperty('leaseInterval');
+      expect(repo.__builders[1].where.mock.calls[0][0]).toContain('"leaseExpiresAt" <= clock_timestamp()');
+      for (const row of [repo.__builders[0].values.mock.calls[0][0], repo.__builders[1].set.mock.calls[0][0]]) {
+        expect(row.leaseDurationMs).toBe(1000);
+        expect(row.leaseExpiresAt()).toContain('1000');
+      }
     });
   });
 
@@ -204,7 +219,9 @@ describe('JobSchedulerService', () => {
       });
       expect(res).toEqual({ acquired: true, result: 42 });
       const finalizeQb = repo.__builders[1];
-      expect(finalizeQb.set).toHaveBeenCalledWith({ status: JobSchedulerStatus.SUCCESS, data: null });
+      expect(finalizeQb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ status: JobSchedulerStatus.SUCCESS, data: null, finishedAt: expect.any(Function) }),
+      );
       expect(finalizeQb.where.mock.calls[0][1]).toMatchObject({ id: 'j1', ownerToken: expect.any(String), running: 'RUNNING' });
     });
 
@@ -228,7 +245,9 @@ describe('JobSchedulerService', () => {
         }),
       ).rejects.toBe(boom);
       const failQb = repo.__builders[1];
-      expect(failQb.set).toHaveBeenCalledWith({ status: JobSchedulerStatus.FAIL, data: { error: 'Error: boom' } });
+      expect(failQb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ status: JobSchedulerStatus.FAIL, data: { error: 'Error: boom' }, finishedAt: expect.any(Function) }),
+      );
       expect(failQb.where.mock.calls[0][1]).toMatchObject({ id: 'j1', ownerToken: expect.any(String), running: 'RUNNING' });
     });
   });
@@ -241,7 +260,9 @@ describe('JobSchedulerService', () => {
       const svc = new JobSchedulerService(repo);
       await expect(svc.complete(lease, { ok: true })).resolves.toBe(true);
       const qb = repo.__builders[0];
-      expect(qb.set).toHaveBeenCalledWith({ status: JobSchedulerStatus.SUCCESS, data: { ok: true } });
+      expect(qb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ status: JobSchedulerStatus.SUCCESS, data: { ok: true }, finishedAt: expect.any(Function) }),
+      );
       expect(qb.where.mock.calls[0][0]).toContain('"ownerToken" = :ownerToken');
       expect(qb.where.mock.calls[0][0]).toContain('status = :running');
       expect(qb.where.mock.calls[0][1]).toEqual({ id: lease.id, ownerToken: lease.ownerToken, running: JobSchedulerStatus.RUNNING });
@@ -251,8 +272,10 @@ describe('JobSchedulerService', () => {
       const repo = makeRepo({ affected: 1 });
       const svc = new JobSchedulerService(repo);
       await expect(svc.heartbeat(lease)).resolves.toBe(true);
-      const expression = repo.__builders[0].set.mock.calls[0][0].modifiedAt;
-      expect(expression()).toBe('CURRENT_TIMESTAMP');
+      const changes = repo.__builders[0].set.mock.calls[0][0];
+      expect(changes.heartbeatAt()).toBe('clock_timestamp()');
+      expect(changes.leaseExpiresAt()).toContain('"leaseDurationMs"');
+      expect(repo.__builders[0].where.mock.calls[0][0]).toContain('"leaseExpiresAt" > clock_timestamp()');
     });
 
     it('returns false when a stale owner affects zero rows', async () => {

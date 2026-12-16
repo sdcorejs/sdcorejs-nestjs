@@ -71,6 +71,8 @@ export type UploadedFileAttachedReadPolicy = (request: UploadedFileAttachedReadR
 
 /** Runtime configuration for the uploaded-file module. Secure defaults are applied by the module. */
 export interface UploadedFileConfig {
+  /** Required for resource attachments. Check resource permissions inside the supplied transaction. */
+  attachmentPolicy?: import('./file-attachment.entity').FileAttachmentPolicy;
   /** Auto-detects S3 from a complete explicit credential pair; set `'s3'` to use the AWS default credential chain. */
   driver?: 's3' | 'local';
   /** Optional explicit AWS access-key id. Must be supplied together with `accessKey`. */
@@ -146,6 +148,8 @@ export interface UploadedFileResult {
   fileName: string;
   /** Canonical display-name alias for new consumers. */
   originalName: string;
+  /** Exact bytes. Older objects may have no measured byte count. */
+  sizeBytes: number | null;
   /** Legacy rounded-MiB field. */
   fileSize: number;
   /** Exact byte count for direct uploads. */
@@ -159,11 +163,15 @@ export interface UploadedFileResult {
   status: UploadedFileStatus;
   isTemporary: boolean;
   completedAt: Date | null;
+  expiresAt: Date | null;
+  /** @deprecated Use expiresAt. */
   expiredAt: Date | null;
   disposition: UploadedFileDisposition;
   /** Immediately usable preview URL. Never persisted when it is signed. */
   url: string | null;
   /** Null for stable public/protected-local URLs. */
+  urlExpiresAt: Date | null;
+  /** @deprecated Use urlExpiresAt. */
   urlExpiredAt: Date | null;
 }
 
@@ -200,6 +208,7 @@ export interface UploadedFileUploadOptions {
 /** Temporary uploads cannot request visibility or caller-controlled expiry. */
 export type UploadedFileTemporaryUploadOptions = Omit<UploadedFileUploadOptions, 'visibility'> & {
   visibility?: never;
+  expiresAt?: never;
   expiredAt?: never;
   ttlSeconds?: never;
 };
@@ -220,6 +229,8 @@ export interface InitiateUploadedFileResult {
     method: 'PUT' | 'POST';
     url: string;
     headers: Record<string, string>;
+    expiresAt: Date;
+    /** @deprecated Use expiresAt. */
     expiredAt: Date;
   };
 }

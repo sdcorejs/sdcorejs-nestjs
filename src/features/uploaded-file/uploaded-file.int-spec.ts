@@ -11,6 +11,7 @@ import type { UploadedFileStorageDriver, UploadedFileStorageWriteOptions } from 
 import { UploadedFileService } from './services/uploaded-file.service';
 import { LocalUploadedFileStorage } from './services/local.service';
 import { UploadedFileCleanupJob } from './uploaded-file-cleanup.job';
+import { FileAttachment } from './file-attachment.entity';
 import { UploadedFile } from './uploaded-file.entity';
 
 const A1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
@@ -83,7 +84,7 @@ describe('UploadedFileService tenant/owner integration (pg-mem)', () => {
   let service: UploadedFileService;
 
   beforeEach(async () => {
-    dataSource = await createTestDataSource([UploadedFile]);
+    dataSource = await createTestDataSource([UploadedFile, FileAttachment]);
     context = new ContextService();
     storage = new MemoryStorage();
     service = new UploadedFileService(
@@ -98,6 +99,122 @@ describe('UploadedFileService tenant/owner integration (pg-mem)', () => {
 
   const as = <T>(tenant: string, userId: string, callback: () => Promise<T>): Promise<T> =>
     context.run({ tenant, userId, identitySource: 'verified-principal' }, callback);
+
+  it('isolates scoped links, preserves sort order and closes links without deleting bytes', async () => {
+    const files = new UploadedFileService(
+      dataSource.getRepository(UploadedFile),
+      storage,
+      normalizeUploadedFileConfig({
+        allowedMimeTypes: ['text/plain'],
+        attachmentPolicy: ({ target }, runner) => target.role === 'cover' && runner.isTransactionActive,
+      }),
+      context,
+    );
+    await as('tenant-a', A1, async () => {
+      const upload = (name: string) => files.upload(Buffer.from(name), name, undefined, undefined, { contentType: 'text/plain' });
+      const file = await upload('a.txt');
+      const other = await upload('b.txt');
+      expect(file.updatedAt).toEqual(file.modifiedAt);
+      const a = { module: 'docs', resourceType: 'Item', resourceId: 42, role: 'cover', fileId: file.id };
+      const b = { ...a, resourceId: 'other' };
+      await expect(files.attach({ ...a, role: 'private' })).rejects.toMatchObject({ status: 404 });
+      await expect(as('tenant-a', A2, () => files.attach(a))).rejects.toMatchObject({ status: 404 });
+      await files.attach(a);
+      await files.attach({ ...a, resourceId: '42' });
+      await files.attach(b);
+      const links = dataSource.getRepository(FileAttachment);
+      expect(await links.count()).toBe(2);
+      expect((await files.findById(file.id)).attachmentCount).toBe(2);
+      // A partial load must not synthesize a zero count that could overwrite active links on save.
+      const partial = await dataSource.getRepository(UploadedFile).findOneOrFail({ where: { id: file.id }, select: { id: true } });
+      expect(partial.attachmentCount).toBeUndefined();
+      await files.syncAttachments(b, [other.id, file.id, other.id]);
+      expect((await links.findOneByOrFail({ resourceId: 'other', fileId: file.id })).sortOrder).toBe(1);
+      await files.detach(a);
+      await expect(files.deleteById(file.id)).rejects.toMatchObject({ status: 404 });
+      await expect(files.delete([file.key])).rejects.toMatchObject({ status: 404 });
+      await expect(files.markUsed([file.id])).rejects.toMatchObject({ status: 404 });
+      await expect(files.downloadAttachment(a)).rejects.toMatchObject({ status: 404 });
+      await expect(as('tenant-b', B1, () => files.downloadAttachment(b))).rejects.toMatchObject({ status: 404 });
+      await expect(as('tenant-a', A2, () => files.downloadAttachment(b))).rejects.toMatchObject({ status: 404 });
+      const shared = new UploadedFileService(
+        dataSource.getRepository(UploadedFile),
+        storage,
+        normalizeUploadedFileConfig({
+          allowedMimeTypes: ['text/plain'],
+          attachmentPolicy: () => true,
+          authorizationPolicy: ({ operation }) => (operation === 'read' ? 'tenant' : 'owner'),
+        }),
+        context,
+      );
+      const download = await as('tenant-a', A2, () => shared.downloadAttachment(b));
+      expect(await streamText(download.stream)).toBe('a.txt');
+      await files.syncAttachments(b, []);
+      expect((await files.findById(file.id)).attachmentCount).toBe(0);
+      expect((await links.findOneByOrFail({ resourceId: '42' })).detachedBy).toBe(A1);
+      expect(storage.deleted).toHaveLength(0);
+      await files.markUsed([file.id]);
+      await expect(files.attach(a)).rejects.toMatchObject({ status: 404 });
+    });
+  });
+
+  it('keeps old ownership metadata separate from new links and denies failed resource checks', async () => {
+    const target = { module: 'catalog', resourceType: 'Product', resourceId: A1, role: 'cover' };
+    await as('tenant-a', A1, async () => {
+      const metadata = { module: 'catalog', entity: 'Product', entityId: A1 };
+      const file = await service.upload(Buffer.from('a'), 'asset.txt', metadata, undefined, { contentType: 'text/plain' });
+      const files = new UploadedFileService(
+        dataSource.getRepository(UploadedFile),
+        storage,
+        normalizeUploadedFileConfig({
+          attachmentPolicy: ({ operation }) => {
+            if (operation === 'download') throw new Error('internal');
+            return true;
+          },
+          attachedReadPolicy: () => true,
+        }),
+        context,
+      );
+      await files.attach({ ...target, fileId: file.id });
+      await expect(files.downloadAttached(file.id, metadata)).rejects.toMatchObject({ status: 404 });
+      await expect(files.downloadAttachment({ ...target, fileId: file.id })).rejects.toMatchObject({ status: 404 });
+      await expect(files.markUsed([file.id], {}, dataSource.manager)).rejects.toThrow(/active transaction/i);
+    });
+  });
+
+  it('prevents reassignment of legacy file owners via id or URL', async () => {
+    await as('tenant-a', A1, async () => {
+      const file = await service.upload(Buffer.from('a'), 'asset.txt', undefined, undefined, { contentType: 'text/plain' });
+      await service.markUsed([file.id], { entity: 'Product', entityId: A1 });
+      await service.useFiles([file.key], 'Product', A1);
+      await expect(service.markUsed([file.id], { entity: 'Product', entityId: A2 })).rejects.toMatchObject({ status: 404 });
+      await expect(service.useFiles([file.cdn], 'Invoice', A1)).rejects.toMatchObject({ status: 404 });
+      expect((await service.findById(file.id)).entityId).toBe(A1);
+    });
+  });
+
+  it('denies attachment writes without an explicit resource policy', async () => {
+    await as('tenant-a', A1, async () => {
+      const file = await service.upload(Buffer.from('plain'), 'image.txt', undefined, undefined, { contentType: 'text/plain' });
+      await expect(
+        service.attach({ module: 'docs', resourceType: 'Item', resourceId: 42, role: 'cover', fileId: file.id }),
+      ).rejects.toMatchObject({ status: 404 });
+    });
+  });
+
+  it('reconciles both aliases by row ID and deletes only the removed object', async () => {
+    await as('tenant-a', A1, async () => {
+      const upload = (name: string) => service.upload(Buffer.from(name), name, undefined, undefined, { contentType: 'text/plain' });
+      const a = await upload('a.txt');
+      const b = await upload('b.txt');
+      await service.changeFiles([a.key, b.cdn], [a.cdn]);
+      expect(storage.deleted).toEqual([b.key]);
+      await service.changeFiles([a.cdn], [a.key]);
+      await service.changeFiles([a.key, a.cdn], [a.cdn, a.key]);
+      expect(await streamText((await service.download(a.id)).stream)).toBe('a.txt');
+      expect((await service.findById(a.id)).isUsed).toBe(true);
+    });
+  });
 
   it('keeps same-name and concurrent uploads immutable for one tenant', async () => {
     const [first, second, third] = await as('tenant-a', A1, () =>
@@ -285,6 +402,7 @@ describe('UploadedFileService tenant/owner integration (pg-mem)', () => {
         cdn: `uploaded-file/pending-${index.toString().padStart(3, '0')}/download`,
         userId: A1,
         isUsed: false,
+        attachmentCount: 0,
         uploadPendingAt: null,
         deletionPendingAt: new Date(startedAt.getTime() - 10_000 + index),
       })),

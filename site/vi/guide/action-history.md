@@ -1,6 +1,6 @@
 # Lịch sử thao tác {#action-history}
 
-Lịch sử thao tác lưu các bản chụp CREATE, UPDATE và DELETE theo phạm vi tenant. Cơ chế này tách biệt với
+Lịch sử thao tác lưu các bản chụp CREATE, UPDATE, DELETE, SOFT_DELETE, RESTORE và IMPORT theo phạm vi tenant. Cơ chế này tách biệt với
 các trường kiểm toán của bản ghi hiện tại do `WithAudit` cung cấp.
 
 ## Bật tính năng ghi và đọc an toàn {#enable-secure-recording-and-reads}
@@ -116,8 +116,9 @@ const page = await history.all({
 Đoạn mã tập trung này giả định đã inject `history: ActionHistoryService`, có `dataSource` của TypeORM,
 entity `Product` và UUID `productId` từ mã ứng dụng.
 
-Thao tác đọc yêu cầu tenant + đường dẫn bảng chính xác + UUID + sự chấp thuận rõ ràng từ policy. Tài nguyên thiếu,
-sai định dạng, khác tenant hoặc bị từ chối đều trả về cùng một 404. Trang được đánh số từ 0, sắp xếp mới nhất trước
+Thao tác đọc yêu cầu tenant, đường dẫn bảng chính xác, ID và sự chấp thuận từ policy. Truy vấn sai
+hoặc không có quyền trả về 404. Nếu đã được cấp quyền nhưng chưa có dữ liệu, kết quả là trang rỗng.
+Trang được đánh số từ 0, sắp xếp mới nhất trước
 và bị giới hạn bởi `maxPageSize` đã cấu hình; giới hạn tuyệt đối là 200 và offset cơ sở dữ liệu cũng được giới hạn.
 
 ## Gắn controller một cách tường minh {#mount-the-controller-explicitly}

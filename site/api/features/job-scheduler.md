@@ -47,6 +47,7 @@ defaults to `true`. The implementation uses PostgreSQL `ON CONFLICT DO NOTHING`,
 ```ts
 interface JobAcquireOptions {
   code: string;
+  tenantId?: string;
   runKey?: string;
   name?: string;
   type?: JobSchedulerType;
@@ -139,14 +140,14 @@ try {
 | Method                   | Behavior                                                                                     |
 | ------------------------ | -------------------------------------------------------------------------------------------- |
 | `acquire(options)`       | Fresh atomic insert, otherwise reclaim `FAIL` or expired `RUNNING`; `SUCCESS` remains locked |
-| `heartbeat(lease)`       | Bumps database `modifiedAt` only for current `RUNNING` owner                                 |
+| `heartbeat(lease)`       | Extends `leaseExpiresAt` for the current unexpired `RUNNING` owner                                 |
 | `complete(lease, data?)` | Sets `SUCCESS` and optional JSON data; false if ownership lost                               |
 | `fail(lease, data?)`     | Sets `FAIL`; false if ownership lost                                                         |
 | `release(lease, data?)`  | Alias for fail, default `{ released: true }`, making next acquire eligible                   |
 
 ## Lease timing
 
-`leaseMs` defaults to 15 minutes and must be a positive safe integer greater than 2. Default
+`leaseMs` defaults to 15 minutes and must be an integer from 3 to 2147483647. Default
 heartbeat is the smaller of 60 seconds and one third of the lease. Explicit `heartbeatMs` must be a
 non-negative safe integer and, when nonzero, strictly less than half the lease. `0` disables
 heartbeats and is safe only for jobs guaranteed to finish well inside the lease.
@@ -156,11 +157,20 @@ finalization themselves.
 
 ## Failure and retry semantics
 
-A `FAIL` row is immediately reclaimable. A `RUNNING` row becomes reclaimable only when its
-database `modifiedAt` is older than the configured lease according to the database clock. A
+A `FAIL` row is immediately reclaimable. A `RUNNING` row becomes reclaimable when the database clock reaches its stored `leaseExpiresAt`. A
 `SUCCESS` row is never reclaimed for the same logical identity. Use a new `runKey` for each intended
 scheduled occurrence.
 
 The scheduler does not transport work or retain a queue backlog. Use [BullMQ](../queue.md) when you
 need delayed jobs, retries, concurrency and worker delivery; combine both only when their distinct
 roles are clear.
+
+## Job runs
+
+`JobRun` and `JobRunService` share the existing Nest tokens and table. Use a trusted `tenantId`
+to isolate runs by tenant. Omitting it keeps the global identity. The winner stores `leaseDurationMs`
+and `leaseExpiresAt`. `renewLease` extends a live lease by its original duration using the database
+clock. An expired owner cannot renew, complete, fail or release the run. A retry increments
+`attempt` and rotates the token. Inspect `startedAt`, `heartbeatAt` and `finishedAt` for the current
+attempt. Keep owner tokens private. Apply `JobRunLease1797100000000` to an existing table after
+draining workers. See the [upgrade guide](/migrations/1.3-to-1.4).

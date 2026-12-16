@@ -304,6 +304,9 @@ describe('UploadedFileService', () => {
     const transactionRepository = makeRepository({ find: jest.fn(async () => [{ id }]) });
     const manager = { getRepository: jest.fn(() => transactionRepository) } as unknown as EntityManager;
     const { service, repository, run } = setup();
+    const connection = {};
+    Object.assign(repository.manager, { connection });
+    Object.assign(manager, { connection, queryRunner: { manager, connection, isReleased: false, isTransactionActive: true } });
 
     await run(() => service.markUsed([id], { module: 'cms', entity: 'asset', entityId: id }, manager));
 

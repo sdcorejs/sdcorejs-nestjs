@@ -1,6 +1,6 @@
 # Action history
 
-Action history stores tenant-scoped CREATE, UPDATE, and DELETE snapshots. It is separate from the
+Action history stores tenant-scoped CREATE, UPDATE, DELETE, SOFT_DELETE, RESTORE and IMPORT snapshots. It is separate from the
 current-row audit fields supplied by `WithAudit`.
 
 ## Enable secure recording and reads
@@ -116,8 +116,8 @@ const page = await history.all({
 The focused fragment assumes injected `history: ActionHistoryService`, a TypeORM `dataSource`, the
 `Product` entity, and a UUID `productId` from application code.
 
-Reads require tenant + exact table path + UUID + explicit policy approval. Missing, malformed,
-cross-tenant, and denied resources all return the same 404. Pages are 0-based, ordered newest first,
+Reads require tenant, exact table path, ID and explicit policy approval. Invalid queries and
+denied access return 404. Authorized empty results return a page with zero items. Pages are 0-based, ordered newest first,
 and capped by configured `maxPageSize`; the absolute maximum is 200 and the database offset is
 bounded.
 

@@ -111,11 +111,24 @@ describe('ActionHistoryService', () => {
       const save = jest.fn(async (entity: unknown) => entity);
       const getRepository = jest.fn(() => ({ save }));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const queryRunner: any = { manager: { getRepository } };
+      const connection = {};
+      repo.manager = { connection };
+      const queryRunner: any = { connection, isTransactionActive: true, isReleased: false, manager: { connection, getRepository } };
+      queryRunner.manager.queryRunner = queryRunner;
       const service = new ActionHistoryService(repo, ctx('T1', 'u1'), undefined, allow);
       await service.create({ table: 't', tableId: RESOURCE_ID, type: ActionHistoryType.DELETE }, queryRunner);
       expect(getRepository).toHaveBeenCalled();
       expect(save).toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects an inactive runner instead of recording outside the transaction', async () => {
+      const repo = makeRepoMock();
+      repo.manager = { connection: {} };
+      const service = new ActionHistoryService(repo, ctx('A', 'u'));
+      await expect(service.create({ table: 't', tableId: RESOURCE_ID, type: ActionHistoryType.CREATE }, {} as never)).rejects.toThrow(
+        /QueryRunner/,
+      );
       expect(repo.save).not.toHaveBeenCalled();
     });
 
@@ -254,7 +267,7 @@ describe('ActionHistoryService', () => {
       const page = await service.all({ table: 'deal', tableId: RESOURCE_ID, pageNumber: 2, pageSize: 999 });
       expect(repo.findAndCount).toHaveBeenCalledWith({
         where: { tenantCode: 'T1', table: 'deal', tableId: RESOURCE_ID },
-        order: { createdAt: 'DESC' },
+        order: { createdAt: 'DESC', id: 'DESC' },
         skip: 50,
         take: 25,
       });
@@ -278,6 +291,17 @@ describe('ActionHistoryService', () => {
       expect(repo.findAndCount).toHaveBeenCalled();
 
       await expect(service.all({ table: 't'.repeat(257), tableId: RESOURCE_ID })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('fails closed when authorization throws and never exposes the policy error', async () => {
+      const repo = makeRepoMock();
+      const service = new ActionHistoryService(repo, ctx('T1', 'u1'), undefined, {
+        authorizeRead() {
+          throw new Error('internal');
+        },
+      });
+      await expect(service.listByResource({ resourceType: 'deal', resourceId: 42 })).rejects.toBeInstanceOf(NotFoundException);
+      expect(repo.findAndCount).not.toHaveBeenCalled();
     });
 
     it('returns the same non-enumerating 404 when policy is absent or denies access', async () => {

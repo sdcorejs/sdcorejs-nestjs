@@ -80,8 +80,8 @@ export class ProductService extends BaseService<Product, ProductDto> {
       id: entity.id,
       sku: entity.sku,
       name: entity.name,
-      deletable: true,
-      restorable: Boolean(entity.deletedAt),
+      canDelete: true,
+      canRestore: Boolean(entity.deletedAt),
     };
   }
 }

@@ -47,6 +47,7 @@ Thêm entity và áp dụng schema/constraint `lockKey` unique trước khi ch�
 ```ts
 interface JobAcquireOptions {
   code: string;
+  tenantId?: string;
   runKey?: string;
   name?: string;
   type?: JobSchedulerType;
@@ -140,14 +141,14 @@ try {
 | Method                   | Hành vi                                                                                     |
 | ------------------------ | ------------------------------------------------------------------------------------------- |
 | `acquire(options)`       | Atomic insert mới, nếu không thì reclaim `FAIL` hoặc `RUNNING` hết hạn; `SUCCESS` vẫn bị khóa |
-| `heartbeat(lease)`       | Chỉ tăng `modifiedAt` database cho owner `RUNNING` hiện tại                                 |
+| `heartbeat(lease)`       | Gia hạn `leaseExpiresAt` cho chủ sở hữu `RUNNING` còn hạn                                 |
 | `complete(lease, data?)` | Đặt `SUCCESS` và dữ liệu JSON tùy chọn; false nếu mất quyền sở hữu                           |
 | `fail(lease, data?)`     | Đặt `FAIL`; false nếu mất quyền sở hữu                                                      |
 | `release(lease, data?)`  | Alias của fail, mặc định `{ released: true }`, làm lần acquire kế tiếp đủ điều kiện          |
 
 ## Thời gian lease {#lease-timing}
 
-`leaseMs` mặc định là 15 phút và phải là safe integer dương lớn hơn 2. Heartbeat mặc định là giá
+`leaseMs` mặc định là 15 phút và phải là số nguyên từ 3 đến 2147483647. Heartbeat mặc định là giá
 trị nhỏ hơn giữa 60 giây và một phần ba lease. `heartbeatMs` rõ ràng phải là safe integer không âm
 và, khi khác 0, nhỏ hơn nghiêm ngặt một nửa lease. `0` tắt heartbeat và chỉ an toàn với job được bảo
 đảm hoàn thành sớm hơn nhiều so với lease.
@@ -157,10 +158,19 @@ và finalize.
 
 ## Ngữ nghĩa lỗi và retry {#failure-and-retry-semantics}
 
-Hàng `FAIL` có thể được reclaim ngay. Hàng `RUNNING` chỉ có thể được reclaim khi `modifiedAt` trong
-cơ sở dữ liệu cũ hơn lease đã cấu hình theo đồng hồ cơ sở dữ liệu. Hàng `SUCCESS` không bao giờ được
+Hàng `FAIL` có thể được reclaim ngay. Có thể nhận lại hàng `RUNNING` khi đồng hồ cơ sở dữ liệu đạt mốc `leaseExpiresAt` đã lưu. Hàng `SUCCESS` không bao giờ được
 reclaim cho cùng danh tính logic. Dùng `runKey` mới cho mỗi lần chạy theo lịch dự kiến.
 
 Scheduler không vận chuyển công việc hoặc giữ backlog queue. Dùng [BullMQ](../queue.md) khi cần job
 trì hoãn, retry, concurrency và phân phối worker; chỉ kết hợp cả hai khi vai trò khác biệt của chúng
 đã rõ ràng.
+
+## Lần chạy job {#job-runs}
+
+`JobRun` và `JobRunService` dùng chung token Nest và bảng hiện có. Truyền `tenantId` từ nguồn tin cậy
+để tách từng tenant. Bỏ qua trường này để duy trì khóa toàn cụm. Worker nhận được khóa lưu
+`leaseDurationMs` và `leaseExpiresAt`. `renewLease` gia hạn theo thời lượng ban đầu và đồng hồ của
+database. Khi đã hết hạn, worker không thể gia hạn, hoàn tất, báo lỗi hay trả khóa. Mỗi lần thử lại
+tăng `attempt` và thay token. Xem `startedAt`, `heartbeatAt` và `finishedAt` của lần thử hiện tại.
+Giữ kín token sở hữu. Chạy `JobRunLease1797100000000` trên bảng hiện có sau khi các worker ngừng chạy.
+Xem [hướng dẫn nâng cấp](/vi/migrations/1.3-to-1.4).

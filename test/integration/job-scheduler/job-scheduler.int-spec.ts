@@ -89,7 +89,12 @@ describe('JobSchedulerService distributed lock (pg-mem)', () => {
       idempotencyKey: expect.any(String),
     });
 
-    await ds.getRepository(JobScheduler).update(workerA.id!, { modifiedAt: new Date('2000-01-01T00:00:00.000Z') });
+    const jobs = ds.getRepository(JobScheduler);
+    const past = new Date('2000-01-01T00:00:00.000Z');
+    await jobs.update(workerA.id!, { updatedAt: past });
+    expect(await svc.acquire({ ...opts, leaseMs: 3 })).toEqual({ acquired: false });
+    await jobs.update(workerA.id!, { leaseExpiresAt: past });
+    expect(await svc.renewLease({ id: workerA.id!, ownerToken: workerA.ownerToken! })).toBe(false);
     const workerB = await svc.acquire(opts);
     expect(workerB).toMatchObject({
       acquired: true,
@@ -111,6 +116,10 @@ describe('JobSchedulerService distributed lock (pg-mem)', () => {
 
     const row = await ds.getRepository(JobScheduler).findOneByOrFail({ id: workerB.id! });
     expect(row.status).toBe(JobSchedulerStatus.SUCCESS);
+    expect(row.attempt).toBe(2);
+    expect(row.finishedAt).toBeInstanceOf(Date);
+    expect(row.heartbeatAt).toBeInstanceOf(Date);
+    expect(row.leaseExpiresAt).toBeNull();
     expect(row.ownerToken).toBe(workerB.ownerToken);
     expect(row.data).toEqual({ worker: 'B' });
   });
