@@ -40,7 +40,7 @@ export function patchArchive(archive, record, license) {
       }
       Object.assign(pkg.dependencies, record.dependenciesAfter);
       pkg.sdcorejsBackport = {
-        revision: 1,
+        revision: record.revision ?? 1,
         upstream: `${record.name}@${record.version}`,
         upstreamIntegrity: record.upstreamIntegrity,
         dependencies: record.dependenciesAfter,

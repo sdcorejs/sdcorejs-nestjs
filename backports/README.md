@@ -4,8 +4,9 @@ These are SDCoreJS-maintained repacks, **not official upstream releases**. They 
 the upstream package names and versions to preserve NestJS 11 / TypeORM 0.3 API and
 peer compatibility. `package.json.sdcorejsBackport` identifies each repack explicitly.
 
-The only changed upstream file is `package.json`: TypeORM 0.3.31 uses patched glob 14.0.3, and the NestJS
-11.2.8 Express adapter uses patched multer 2.5.0. Every runtime source, declaration,
+The only changed upstream file is `package.json`. TypeORM 0.3.31 revision 2 uses glob 14.0.9,
+BullMQ 5.81.6 uses semver 7.8.6 and the NestJS 11.2.8 Express adapter uses multer 2.5.0.
+The original TypeORM revision remains available for 1.3.1 lockfiles. Every runtime source, declaration,
 source map and license file is byte-identical to the integrity-verified upstream
 tarball. The TypeORM npm archive omits its MIT license; this repack additionally
 includes `package/LICENSE` from the upstream 0.3.31 source tag, with its source and
