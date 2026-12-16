@@ -1,5 +1,11 @@
 # Nhật ký thay đổi {#changelog}
 
+## 1.4.0 {#_1-4-0}
+
+- Dùng chung transaction cho thao tác đọc, ghi và lưu lịch sử. Bổ sung ID số theo scope,
+  điều kiện phiên bản, kiểm tra cả lô, xóa mềm và phân quyền cho phiên đã xác thực.
+- Đồng bộ peer TypeORM, Express adapter và BullMQ. Xem [các bước nâng cấp](/vi/migrations/1.3-to-1.4).
+
 ## 1.1.0 {#_1-1-0}
 
 - Tăng cường danh tính đã xác minh, độ tin cậy của gateway, tenancy, mutation có scope, truyền

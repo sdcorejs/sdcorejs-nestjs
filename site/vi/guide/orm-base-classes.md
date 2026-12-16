@@ -111,9 +111,10 @@ export class ProductController extends BaseController<Product, ProductDto> {
 Không có `@HttpCode(204)` trên delete. Hãy override route và thêm `@HttpCode(...)` nếu
 ứng dụng cần contract khác.
 
-`all()`, `pagingDeleted()`, soft delete, restore, create, update và import là API service/repository
-nhưng không được `BaseController` cung cấp. Hãy thêm route ứng dụng tường minh cùng permission và
-validation.
+Tự thêm route có kiểm tra quyền và dữ liệu đầu vào cho `all()`, `pagingDeleted()`,
+khôi phục, tạo, cập nhật và nhập dữ liệu. Trên `BaseController`, `deleteMode: 'soft'` chỉ thay đổi
+route DELETE sẵn có. Ở service, `mutationPolicy: 'strict'` kiểm tra cả lô khi repository có sẵn
+đang giữ khóa hàng. Xem [các bước nâng cấp](/vi/migrations/1.3-to-1.4).
 
 ## Phân trang, filter, relation và tìm kiếm {#paging-filters-relations-and-search}
 
@@ -170,3 +171,7 @@ Phạm vi tenant và relation, bộ lọc, sắp xếp, phân trang và ánh x�
 Nhánh tìm bằng UUID hiện có áp dụng phạm vi tenant nhưng bỏ qua bộ lọc caller; nếu cần
 thêm điều kiện nghiệp vụ, dùng `paging` với bộ lọc `id` chính xác cùng các điều kiện đó.
 QueryRunner chỉ là API phía server; `BaseController` không nhận runner từ dữ liệu HTTP.
+
+Dùng `runInTransaction` để kết hợp nhiều thao tác ghi của service. Truyền runner ở tham số cuối của
+`create`, `import`, `update`, `delete`, `softDelete` và `restore`. Với `updateVersioned`, truyền
+runner trong đối tượng tùy chọn. Để lỗi truyền tới nơi sở hữu transaction nhằm rollback cả dữ liệu lẫn lịch sử.

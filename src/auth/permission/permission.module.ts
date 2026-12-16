@@ -1,4 +1,5 @@
 import { type DynamicModule, Module, type Provider, type Type } from '@nestjs/common';
+import { VerifiedPermissionGuard } from './verified-permission.guard';
 import { AuthGuard } from './auth.guard';
 import { DefaultPermissionStrategy } from './default-permission.strategy';
 import { InternalGuard } from './internal.guard';
@@ -19,8 +20,8 @@ export class PermissionModule {
     return {
       module: PermissionModule,
       global: true,
-      providers: [provider, AuthGuard, InternalGuard],
-      exports: [PERMISSION_STRATEGY, AuthGuard, InternalGuard],
+      providers: [provider, AuthGuard, VerifiedPermissionGuard, InternalGuard],
+      exports: [PERMISSION_STRATEGY, AuthGuard, VerifiedPermissionGuard, InternalGuard],
     };
   }
 }

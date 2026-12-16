@@ -35,7 +35,7 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--ignore-scripts', '--json', '--pack-destination', work], root));
   assert.equal(path.basename(packed.filename), packed.filename);
   const archive = path.join(work, packed.filename);
-  for (const scope of ['consumer-fresh', 'consumer-upgrade']) {
+  for (const scope of ['consumer-fresh', 'consumer-upgrade', 'consumer-upgrade-131']) {
     const cwd = path.join(work, scope);
     fs.mkdirSync(cwd);
     const dependencies = { '@nestjs/testing': '11.2.8', pg: '^8.21.0' };
@@ -43,8 +43,15 @@ try {
       '@sdcorejs/nestjs': '1.3.0', typeorm: '0.3.31', '@nestjs/platform-express': '11.2.8',
       '@nestjs/common': '11.2.8', '@nestjs/core': '11.2.8',
     });
+    if (scope === 'consumer-upgrade-131') Object.assign(dependencies, {
+      '@sdcorejs/nestjs': '1.3.1', '@nestjs/common': '11.2.8', '@nestjs/core': '11.2.8',
+    });
     fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: scope, version: '0.0.0', private: true, dependencies }));
-    if (scope === 'consumer-upgrade') npm(['install', '--ignore-scripts', '--no-audit'], cwd);
+    if (scope !== 'consumer-fresh') {
+      npm(['install', '--ignore-scripts', '--no-audit'], cwd);
+      const previous = JSON.parse(fs.readFileSync(path.join(cwd, 'node_modules/@sdcorejs/nestjs/package.json')));
+      assert.equal(previous.version, dependencies['@sdcorejs/nestjs']);
+    }
     npm(['install', archive, '--ignore-scripts', '--no-audit'], cwd);
     const lock = JSON.parse(fs.readFileSync(path.join(cwd, 'package-lock.json')));
     for (const record of backports) {
@@ -63,7 +70,7 @@ try {
       if (process.argv.includes('--postgres')) {
         assert.ok(process.env.CORE_TEST_DATABASE_URL, 'PostgreSQL URL required');
         const installed = path.join(cwd, 'node_modules/@sdcorejs/nestjs');
-        for (const script of ['check-postgres-paging.mjs', 'check-postgres-read-runner.mjs']) {
+        for (const script of ['check-postgres-paging.mjs', 'check-postgres-read-runner.mjs', 'check-postgres-mutations.mjs']) {
           fs.copyFileSync(path.join(root, 'scripts', script), path.join(installed, script));
           execFileSync(process.execPath, [path.join(installed, script), format], { cwd, stdio: 'inherit', windowsHide: true });
         }

@@ -15,9 +15,17 @@ const UUID_V7_RESOURCE_ID = '019fbf46-87df-7ce7-9a86-4e8b444baf20';
 
 function makeStorage(): jest.Mocked<UploadedFileStorageDriver> {
   return {
-    write: jest.fn(async () => undefined),
-    download: jest.fn(async () => Readable.from('content')),
-    delete: jest.fn(async () => undefined),
+    kind: 'local',
+    createUploadUrl: jest.fn(),
+    headObject: jest.fn(),
+    promoteObject: jest.fn(),
+    putObject: jest.fn(),
+    deleteObject: jest.fn(),
+    createDownloadUrl: jest.fn(),
+    resolvePublicUrl: jest.fn(),
+    write: jest.fn(async (..._args: Parameters<UploadedFileStorageDriver['write']>): Promise<void> => undefined),
+    download: jest.fn(async (_key: string) => Readable.from('content')),
+    delete: jest.fn(async (_keys: readonly string[]): Promise<void> => undefined),
     publicUrl: jest.fn((key) => `https://cdn.test/${key}`),
   };
 }
@@ -332,7 +340,9 @@ describe('UploadedFileService', () => {
     const id = '00000000-0000-4000-8000-000000000001';
     const row = { id, key: 'asset-key', fileName: 'asset.txt', userId: USER_ID };
     const repository = makeRepository({ findOne: jest.fn(async () => row) });
-    const policy: jest.MockedFunction<UploadedFileAttachedReadPolicy> = jest.fn(async () => true);
+    const policy: jest.MockedFunction<UploadedFileAttachedReadPolicy> = jest.fn(
+      async (_request: Parameters<UploadedFileAttachedReadPolicy>[0]): Promise<boolean> => true,
+    );
     const config = normalizeUploadedFileConfig({ allowedMimeTypes: ['text/plain'], attachedReadPolicy: policy });
     const { service, context, storage } = setup(repository, undefined, config);
 
@@ -442,7 +452,7 @@ describe('UploadedFileService', () => {
       uploadPendingAt: null,
       deletionPendingAt: new Date(Date.now() - 1_000),
       deletedAt: null,
-    } as UploadedFile;
+    };
     const repository = makeRepository({ find: jest.fn(async () => [ordinary]) });
     const storage = makeStorage();
     const { service } = setup(repository, storage);
@@ -465,14 +475,14 @@ describe('UploadedFileService', () => {
       uploadPendingAt: uploadMarker,
       deletionPendingAt: null,
       deletedAt: null,
-    } as UploadedFile;
+    };
     const retry = {
       id: '00000000-0000-4000-8000-000000000002',
       key: 'retry-tombstone-key',
       uploadPendingAt: uploadMarker,
       deletionPendingAt: retryMarker,
       deletedAt: null,
-    } as UploadedFile;
+    };
     const repository = makeRepository({
       find: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([initial]).mockResolvedValueOnce([retry]),
     });

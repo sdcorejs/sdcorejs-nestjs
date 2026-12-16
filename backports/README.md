@@ -29,8 +29,8 @@ Do not add the same dependencies back to `dependencies`, use mutable branch URLs
 or substitute same-version aliases: those can retain an upstream vulnerable tree or
 create a nested TypeORM instance.
 
-The release gate verifies clean new installs and upgrades from 1.3.0 without consumer
-overrides, including existing exact-version dependencies and lockfiles. It checks
+The release gate verifies clean new installs and upgrades from both 1.3.0 and 1.3.1 without
+consumer overrides, including existing exact-version dependencies and lockfiles. It checks
 the installed backport markers, dependency paths, CJS/ESM exports and shared Nest/ORM
 identities. Applications using another package manager or restricting GitHub tarball
 downloads must validate their installation policy before updating. No postinstall

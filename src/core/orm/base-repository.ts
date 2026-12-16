@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, PreconditionFailedException } from '@nestjs/common';
 import {
   Brackets,
   type DataSource,
@@ -8,6 +8,7 @@ import {
   type FindOptionsSelect,
   type FindOptionsWhere,
   In,
+  IsNull,
   type ObjectLiteral,
   type QueryDeepPartialEntity,
   type QueryRunner,
@@ -44,9 +45,15 @@ import { apiError } from './types/api-response.types';
 import type { BaseRepositoryArgs } from './types/repository-args.types';
 import { applyFilterToQuery, prepareFilter, prepareSorts, resolveColumnName, resolveSortColumn } from './utils/filter-query-builder';
 
+import type { RepositoryId, VersionedUpdateOptions } from './base-repository.interface';
+import { assertMutationRunner, isActiveRunner, runInTransaction } from './transaction';
+export { InactiveMutationTransactionError, runInTransaction } from './transaction';
+
 const { isUuid } = ValidationUtilities;
 
 export interface BaseRepositoryOptions {
+  /** UUID by default. Integer IDs are positive int4 values, including canonical decimal route parameters. */
+  idType?: 'uuid' | 'integer';
   /** When true, create/update/delete emit a {@link HistoryEntry} to the history recorder. */
   logHistory?: boolean;
   tenancyStrategy?: ITenancyStrategy;
@@ -56,12 +63,13 @@ export interface BaseRepositoryOptions {
   historyRecorder?: IHistoryRecorder;
 }
 
-/** Thrown before a scoped multi-step mutation when a caller-owned runner has no active transaction. */
-export class InactiveMutationTransactionError extends Error {
-  constructor() {
-    super('A caller-supplied QueryRunner must have an active transaction for scoped mutations');
-    this.name = 'InactiveMutationTransactionError';
-  }
+function isIntegerId(value: unknown): boolean {
+  return (
+    (typeof value === 'number' || (typeof value === 'string' && /^[1-9][0-9]{0,9}$/.test(value))) &&
+    Number.isInteger(Number(value)) &&
+    Number(value) > 0 &&
+    Number(value) <= 2147483647
+  );
 }
 
 /**
@@ -76,7 +84,48 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     protected readonly _target: EntityTarget<T>,
     protected readonly datasource: DataSource,
     protected readonly options?: BaseRepositoryOptions,
-  ) {}
+  ) {
+    if (options?.idType === 'integer' && options.logHistory && !options.historyRecorder) {
+      throw new Error('Integer IDs need an explicit historyRecorder. The built-in action history stores UUIDs.');
+    }
+  }
+
+  private normalizeId(value: RepositoryId): RepositoryId {
+    if (this.options?.idType === 'integer') {
+      if (isIntegerId(value)) return Number(value);
+    } else if (typeof value === 'string' && value) {
+      return value;
+    }
+    throw new BadRequestException(apiError('core.repository.invalid-id', 'Invalid identifier'));
+  }
+
+  private validateId(id: RepositoryId): RepositoryId {
+    if (this.options?.idType !== 'integer' && (typeof id !== 'string' || !isUuid(id))) {
+      throw new BadRequestException(apiError('core.repository.invalid-uuid', 'Invalid UUID', { id }));
+    }
+    return this.normalizeId(id);
+  }
+
+  // A scalar integer ID must identify exactly one row under the active scope.
+  private assertIntegerScope(scope: Record<string, unknown> | undefined): void {
+    if (this.options?.idType !== 'integer') return;
+    const keys = this.datasource.getMetadata(this._target).primaryColumns;
+    const id = keys.find((key) => key.propertyName === 'id');
+    if (!id || id.embeddedMetadata || (id.type !== Number && id.type !== 'integer' && id.type !== 'int' && id.type !== 'int4')) {
+      throw new Error('Integer ID mode requires a top-level integer primary column named id');
+    }
+    if (this.scopedColumns(this._target).some((column) => column.propertyName === 'id')) {
+      throw new InvalidTenancyScopeError('id', 'The requested identifier must be independent of the scope');
+    }
+    for (const { propertyName } of keys) {
+      if (propertyName === 'id') continue;
+      const field = this.scopedColumns(this._target).find((c) => c.propertyName === propertyName);
+      const value = scope?.[propertyName];
+      if (!field?.required || value == null || Array.isArray(value)) {
+        throw new InvalidTenancyScopeError(propertyName, 'Each additional primary key requires one scalar scope');
+      }
+    }
+  }
 
   // --- Public accessors -----------------------------------------------------
 
@@ -109,14 +158,7 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
   /** Read runners are application-owned active transactions; Core never manages their lifecycle. */
   private assertReadQueryRunner(qr?: QueryRunner): void {
     if (qr === undefined) return;
-    if (
-      !qr ||
-      qr.connection !== this.datasource ||
-      qr.manager?.connection !== this.datasource ||
-      qr.manager?.queryRunner !== qr ||
-      qr.isReleased !== false ||
-      qr.isTransactionActive !== true
-    ) {
+    if (!isActiveRunner(this.datasource, qr)) {
       throw new BadRequestException(
         apiError(
           'core.repository.invalid-query-runner',
@@ -243,8 +285,8 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
   protected addonFilter(filters: Filter<T>[] | undefined): Filter<T>[] {
     const cleaned = prepareFilter(filters);
     const columns = this.scopedColumns(this._target);
-    if (!columns.length) return cleaned;
     const scope = this.currentScope(this._target, 'read');
+    this.assertIntegerScope(scope);
     if (!scope) return cleaned;
     return [...cleaned, ...buildScopeFilters<T>(scope, columns)];
   }
@@ -256,16 +298,16 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
 
   private scopeWhereFor(target: EntityTarget<ObjectLiteral>, operation: TenancyOperation): Record<string, unknown> {
     const columns = this.scopedColumns(target);
-    if (!columns.length) return {};
     const scope = this.currentScope(target, operation);
+    if (target === this._target) this.assertIntegerScope(scope);
     return scope ? buildScopeWhere(scope, columns) : {};
   }
 
   /** Auto-fill tenancy columns from current scope unless strategy says bypass. */
   protected fillTenancy(entity: DeepPartial<T>, operation: 'create' | 'import' = 'create'): void {
     const columns = this.scopedColumns(this._target);
-    if (!columns.length) return;
     const scope = this.currentScope(this._target, operation);
+    this.assertIntegerScope(scope);
     if (!scope) return;
     applyScopeToEntity(entity as Record<string, unknown>, scope, columns);
   }
@@ -442,9 +484,9 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     const repo = this.rawRepository(qr);
     const meta = repo.metadata;
 
-    // UUID input: exact-match by id, but STILL apply tenancy scope (no cross-tenant id leak).
-    if (term && isUuid(term)) {
-      const query = repo.createQueryBuilder('e').where('e.id = :id', { id: term });
+    // Exact ID lookup uses the same scoped predicate as other reads.
+    if (term && (this.options?.idType === 'integer' ? isIntegerId(term) : isUuid(term))) {
+      const query = repo.createQueryBuilder('e').where('e.id = :id', { id: this.normalizeId(term) });
       const scopeFilters = this.addonFilter([]); // [] of user filters → just the injected tenancy scope
       if (scopeFilters.length) {
         const filterReferenceTime = new Date();
@@ -500,26 +542,45 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     return query.take(20).getMany();
   };
 
-  detail = async (id: string, args?: BaseRepositoryArgs<T>, qr?: QueryRunner): Promise<T | null> => {
+  detail = async (id: RepositoryId, args?: BaseRepositoryArgs<T>, qr?: QueryRunner): Promise<T | null> => {
     this.assertReadQueryRunner(qr);
-    if (!isUuid(id)) {
-      throw new BadRequestException(apiError('core.repository.invalid-uuid', 'Invalid UUID', { id }));
-    }
+    const key = this.validateId(id);
     const req = this.preparePagingReq({
       pageNumber: 0,
       pageSize: 1,
-      filters: [{ field: 'id', operator: 'EQUAL', data: id } as Filter<T>],
+      filters: [{ field: 'id', operator: 'EQUAL', data: key } as Filter<T>],
     });
     return this.createBaseQueryBuilder(req, args, true, qr).getOne();
   };
 
   /** Scoped batch lookup used by services before applying DTO-level mutation policy. */
-  findByIds = async (ids: string[], args?: BaseRepositoryArgs<T>, qr?: QueryRunner): Promise<T[]> => {
+  findByIds = async (ids: RepositoryId[], args?: BaseRepositoryArgs<T>, qr?: QueryRunner): Promise<T[]> => {
     this.assertReadQueryRunner(qr);
-    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    const uniqueIds = this.parseIds(ids);
     if (!uniqueIds.length) return [];
     return this.all([{ field: 'id', operator: 'IN', data: uniqueIds } as Filter<T>], args, qr);
   };
+
+  /** Use one read scope and a stable lock order for strict policy checks. */
+  async withLockedIds<R>(ids: RepositoryId[], work: (rows: T[], runner: QueryRunner) => Promise<R>, qr?: QueryRunner): Promise<R> {
+    assertMutationRunner(this.datasource, qr);
+    const keys = this.parseIds(ids);
+    return runInTransaction(
+      this.datasource,
+      async (runner) => {
+        if (!keys.length) return work([], runner);
+        const rows = await this.rawRepository(runner)
+          .createQueryBuilder('e')
+          .withDeleted()
+          .where(this.mutationWhere(keys, 'read'))
+          .orderBy('e.id', 'ASC')
+          .setLock('pessimistic_write')
+          .getMany();
+        return work(rows, runner);
+      },
+      qr,
+    );
+  }
 
   // --- CUD ------------------------------------------------------------------
 
@@ -565,7 +626,7 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     const scopes = new Map<string, Readonly<Record<string, unknown>>>();
     for (const row of rows) {
       const record = row as Record<string, unknown>;
-      const id = record.id;
+      const id = this.options?.idType === 'integer' && isIntegerId(record.id) ? String(record.id) : record.id;
       if (typeof id !== 'string' || !id) throw new MissingHistoryResourceScopeError();
       const scope: Record<string, unknown> = {};
       for (const column of columns) {
@@ -583,47 +644,49 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     return new NotFoundException(apiError('core.repository.not-found', 'Resource not found'));
   }
 
-  private mutationWhere(ids: string[], operation: TenancyOperation): FindOptionsWhere<T> {
+  private mutationWhere(ids: RepositoryId[], operation: TenancyOperation): FindOptionsWhere<T> {
     const id = ids.length === 1 ? ids[0] : In(ids);
-    return { id, ...this.scopeWhere(operation) } as unknown as FindOptionsWhere<T>;
+    const scope = this.scopeWhere(operation);
+    if (Object.hasOwn(scope, 'id')) throw new InvalidTenancyScopeError('id', 'Scope cannot replace an explicit identifier');
+    return { id, ...scope } as unknown as FindOptionsWhere<T>;
   }
 
   private assertAffected(affected: number | null | undefined, expected: number): void {
     if (affected !== expected) throw this.mutationNotFound();
   }
 
-  /** Owns a transaction unless the caller already supplied one. Failed count checks roll back. */
-  private async withMutationRunner<R>(provided: QueryRunner | undefined, work: (runner: QueryRunner) => Promise<R>): Promise<R> {
-    if (provided) {
-      if (!provided.isTransactionActive) throw new InactiveMutationTransactionError();
-      return work(provided);
-    }
-    const runner = this.datasource.createQueryRunner();
-    try {
-      await runner.connect();
-      await runner.startTransaction();
-      const result = await work(runner);
-      await runner.commitTransaction();
-      return result;
-    } catch (error) {
-      if (runner.isTransactionActive) await runner.rollbackTransaction();
-      throw error;
-    } finally {
-      if (!runner.isReleased) await runner.release();
-    }
+  private withMutationRunner<R>(provided: QueryRunner | undefined, work: (runner: QueryRunner) => Promise<R>): Promise<R> {
+    return runInTransaction(this.datasource, work, provided);
+  }
+
+  private prepareCreate(entity: DeepPartial<T>, operation: 'create' | 'import'): void {
+    const record = entity as Record<string, unknown>;
+    if (this.options?.idType === 'integer' && record.id !== undefined) record.id = this.normalizeId(record.id as RepositoryId);
+    this.fillAuditOnCreate(entity);
+    this.fillTenancy(entity, operation);
   }
 
   create = async (entity: DeepPartial<T>, qr?: QueryRunner): Promise<T> => {
-    this.fillAuditOnCreate(entity);
-    // Apply caller-independent scope last so no audit hook can accidentally overwrite it.
-    this.fillTenancy(entity);
+    assertMutationRunner(this.datasource, qr);
+    this.prepareCreate(entity, 'create');
     return this.withMutationRunner(qr, async (runner) => {
       const repo = this.rawRepository(runner);
       const e = repo.create(entity);
-      const saved = await repo.save(e);
-      const id = (saved as { id?: string }).id ?? '';
+      // An explicit integer key must not turn create into an update of an existing row.
+      let saved: T;
+      if (this.options?.idType === 'integer') {
+        const result = await repo.insert(e as QueryDeepPartialEntity<T>);
+        const key = result.identifiers[0];
+        if (!key || repo.metadata.primaryColumns.some((column) => key[column.propertyName] == null)) throw this.mutationNotFound();
+        saved = await repo.findOneByOrFail(key as FindOptionsWhere<T>);
+      } else {
+        saved = await repo.save(e);
+      }
+      const id = String(saved.id ?? '');
+      const criteria = this.options?.idType === 'integer' ? repo.metadata.getEntityIdMap(saved) : { id };
+      if (!criteria) throw this.mutationNotFound();
       const scopes = this.historyRecorder
-        ? await this.historyResourceScopes(repo, { id } as unknown as FindOptionsWhere<T>)
+        ? await this.historyResourceScopes(repo, criteria as FindOptionsWhere<T>)
         : new Map<string, Readonly<Record<string, unknown>>>();
       await this.recordHistory('CREATE', id, null, saved, runner, scopes.get(id));
       return saved;
@@ -631,10 +694,25 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
   };
 
   update = async (entity: DeepPartial<T>, qr?: QueryRunner): Promise<T> => {
-    const id = (entity as { id?: string }).id;
-    if (!id) throw new BadRequestException(apiError('core.repository.invalid-uuid', 'An id is required for update'));
-    const patch = { ...(entity as Record<string, unknown>) };
-    delete patch.id;
+    assertMutationRunner(this.datasource, qr);
+    const { id, ...patch } = entity as Record<string, unknown>;
+    if (!id && this.options?.idType !== 'integer')
+      throw new BadRequestException(apiError('core.repository.invalid-uuid', 'An id is required for update'));
+    return this.updateRow(this.normalizeId(id as RepositoryId), patch, qr);
+  };
+
+  /** Atomic compare-and-increment. A failed predicate never discloses row existence outside the scope. */
+  updateVersioned = async (id: RepositoryId, patch: DeepPartial<T>, options: VersionedUpdateOptions): Promise<T> => {
+    const qr = options?.transaction;
+    assertMutationRunner(this.datasource, qr);
+    const expected = options?.expectedVersion;
+    if (!Number.isInteger(expected) || expected < 0 || expected >= 2147483647) {
+      throw new BadRequestException(apiError('core.repository.invalid-version', 'Invalid expected version'));
+    }
+    return this.updateRow(this.validateId(id), { ...patch }, qr, expected);
+  };
+
+  private async updateRow(id: RepositoryId, patch: Record<string, unknown>, qr?: QueryRunner, expected?: number): Promise<T> {
     this.fillAuditOnUpdate(patch as DeepPartial<T>);
     // Validate after the audit hook: neither caller input nor an audit strategy may move scope.
     for (const column of this.scopedColumns(this._target)) {
@@ -646,22 +724,43 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     return this.withMutationRunner(qr, async (runner) => {
       const repo = this.rawRepository(runner);
       const where = this.mutationWhere([id], 'update');
-      const oldData = this.historyRecorder ? await repo.findOne({ where, withDeleted: true }) : null;
+      let predicate = where;
+      if (expected !== undefined) {
+        const { versionColumn, deleteDateColumn, primaryColumns } = repo.metadata;
+        if (!versionColumn || versionColumn.embeddedMetadata) throw new Error('updateVersioned requires a top-level @VersionColumn');
+        const version = versionColumn.propertyName;
+        const immutable = [version, ...primaryColumns.map((c) => c.propertyName)];
+        if (deleteDateColumn) immutable.push(deleteDateColumn.propertyName);
+        if (
+          immutable.some((key) => Object.hasOwn(patch, key)) ||
+          Object.hasOwn(where, version) ||
+          (deleteDateColumn && Object.hasOwn(where, deleteDateColumn.propertyName))
+        ) {
+          throw new BadRequestException(apiError('core.repository.invalid-patch', 'Cannot patch a managed column'));
+        }
+        predicate = { ...where, [version]: expected, ...(deleteDateColumn ? { [deleteDateColumn.propertyName]: IsNull() } : {}) };
+        patch[version] = expected + 1;
+      }
+      const oldData = this.historyRecorder ? await repo.findOne({ where: predicate, withDeleted: true }) : null;
       const scopes = this.historyRecorder
-        ? await this.historyResourceScopes(repo, where)
+        ? await this.historyResourceScopes(repo, predicate)
         : new Map<string, Readonly<Record<string, unknown>>>();
       if (Object.keys(patch).length) {
-        const result = await repo.update(where, patch as QueryDeepPartialEntity<T>);
+        const result = await repo.update(predicate, patch as QueryDeepPartialEntity<T>);
+        if (expected !== undefined && result.affected === 0) {
+          throw new PreconditionFailedException(apiError('core.repository.version-conflict', 'Version precondition failed'));
+        }
         this.assertAffected(result.affected, 1);
       }
       const saved = await repo.findOne({ where, withDeleted: true });
       if (!saved) throw this.mutationNotFound();
-      await this.recordHistory('UPDATE', id, oldData, saved, runner, scopes.get(id));
+      await this.recordHistory('UPDATE', String(id), oldData, saved, runner, scopes.get(String(id)));
       return saved;
     });
-  };
+  }
 
-  delete = async (id: string | string[], qr?: QueryRunner): Promise<boolean> => {
+  delete = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> => {
+    assertMutationRunner(this.datasource, qr);
     const ids = this.parseIds(id);
     if (!ids.length) return false;
     return this.withMutationRunner(qr, async (runner) => {
@@ -676,14 +775,15 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
       const result = await repo.delete(where);
       this.assertAffected(result.affected, ids.length);
       for (const old of olds) {
-        const id = (old as { id?: string }).id ?? '';
+        const id = String(old.id ?? '');
         await this.recordHistory('DELETE', id, old, null, runner, scopes.get(id));
       }
       return true;
     });
   };
 
-  softDelete = async (id: string | string[], qr?: QueryRunner): Promise<boolean> => {
+  softDelete = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> => {
+    assertMutationRunner(this.datasource, qr);
     const ids = this.parseIds(id);
     if (!ids.length) return false;
     return this.withMutationRunner(qr, async (runner) => {
@@ -696,7 +796,8 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     });
   };
 
-  restore = async (id: string | string[], qr?: QueryRunner): Promise<boolean> => {
+  restore = async (id: RepositoryId | RepositoryId[], qr?: QueryRunner): Promise<boolean> => {
+    assertMutationRunner(this.datasource, qr);
     const ids = this.parseIds(id);
     if (!ids.length) return false;
     return this.withMutationRunner(qr, async (runner) => {
@@ -710,11 +811,9 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
   };
 
   import = async (entities: DeepPartial<T>[], qr?: QueryRunner): Promise<T[]> => {
+    assertMutationRunner(this.datasource, qr);
     if (!entities?.length) return [];
-    for (const e of entities) {
-      this.fillAuditOnCreate(e);
-      this.fillTenancy(e, 'import');
-    }
+    for (const e of entities) this.prepareCreate(e, 'import');
 
     return this.withMutationRunner(qr, async (runner) => {
       const chunkSize = 1000;
@@ -737,13 +836,15 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     });
   };
 
-  private parseIds(id: string | string[]): string[] {
+  private parseIds(id: RepositoryId | RepositoryId[]): RepositoryId[] {
     const ids = Array.isArray(id)
-      ? id.filter(Boolean)
-      : id
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-    return Array.from(new Set(ids));
+      ? id
+      : typeof id === 'number'
+        ? [id]
+        : id
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+    return [...new Set(ids.filter((value) => value !== '').map((value) => this.normalizeId(value)))];
   }
 }

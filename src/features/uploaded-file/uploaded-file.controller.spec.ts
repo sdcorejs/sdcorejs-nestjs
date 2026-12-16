@@ -9,6 +9,24 @@ import { UploadedFileController } from './uploaded-file.controller';
 
 describe('UploadedFileController request limits', () => {
   let app: INestApplication;
+  const completeUpload = jest.fn(async () => ({
+    id: '00000000-0000-4000-8000-000000000001',
+    originalName: 'a.txt',
+    contentType: 'text/plain',
+    size: 5,
+    visibility: 'private',
+    status: 'ready',
+    isTemporary: false,
+    completedAt: new Date(),
+    expiredAt: null,
+    disposition: 'attachment',
+    url: 'https://download.test/signed',
+    urlExpiredAt: new Date(),
+    fileName: 'a.txt',
+    fileSize: 0,
+    key: 'secret/object/key',
+    cdn: 'secret-persisted-url',
+  }));
   const service = {
     upload: jest.fn(async () => ({ id: 'file-id', fileName: 'a.txt', key: 'k', cdn: 'c' })),
     initiateUpload: jest.fn(async (input: unknown) => ({
@@ -23,27 +41,10 @@ describe('UploadedFileController request limits', () => {
       upload: { method: 'PUT', url: 'https://upload.test/temp', headers: {}, expiredAt: new Date() },
       input,
     })),
-    completeUpload: jest.fn(async () => ({
-      id: '00000000-0000-4000-8000-000000000001',
-      originalName: 'a.txt',
-      contentType: 'text/plain',
-      size: 5,
-      visibility: 'private',
-      status: 'ready',
-      isTemporary: false,
-      completedAt: new Date(),
-      expiredAt: null,
-      disposition: 'attachment',
-      url: 'https://download.test/signed',
-      urlExpiredAt: new Date(),
-      fileName: 'a.txt',
-      fileSize: 0,
-      key: 'secret/object/key',
-      cdn: 'secret-persisted-url',
-    })),
-    find: jest.fn(async () => service.completeUpload()),
+    completeUpload,
+    find: jest.fn(async () => completeUpload()),
     deleteById: jest.fn(async () => undefined),
-    putUploadContent: jest.fn(async () => service.completeUpload()),
+    putUploadContent: jest.fn(async () => completeUpload()),
     download: jest.fn(async () => ({ stream: Readable.from('hello'), fileName: 'a.txt' })),
     getContent: jest.fn(() => ({ ContentType: 'text/plain' })),
   };

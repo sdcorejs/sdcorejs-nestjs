@@ -20,6 +20,18 @@ const UUID_V7_ACTOR = '019fbf46-87df-7ce7-9a86-4e8b444baf1f';
 const UUID_V7_ENTITY = '019fbf46-87df-7ce7-9a86-4e8b444baf20';
 
 class MemoryStorage implements UploadedFileStorageDriver {
+  readonly kind = 'local' as const;
+  // This fixture exercises the managed legacy upload path only.
+  private unsupported(): never {
+    throw new Error('Direct upload is not implemented by this test driver');
+  }
+  createUploadUrl = this.unsupported;
+  headObject = this.unsupported;
+  promoteObject = this.unsupported;
+  putObject = this.unsupported;
+  deleteObject = this.unsupported;
+  createDownloadUrl = this.unsupported;
+  resolvePublicUrl = this.unsupported;
   readonly objects = new Map<string, Buffer>();
   readonly deleted: string[] = [];
   failWrites = false;

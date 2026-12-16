@@ -1,4 +1,48 @@
-# HANDOFF — `@sdcorejs/nestjs` 1.0.0 prep
+# Handoff for `@sdcorejs/nestjs`
+
+## 1.4.0 preparation
+
+Work started from 1.3.1 at `516543c`. The two commits on `feat/core-nestjs-1.4` keep the dependency
+archive revision separate from the library changes. See [the upgrade guide](docs/migration-1.4.md)
+and [the typed example](examples/src/transaction.example.ts). Hosts opt into integer IDs, strict
+batch decisions, soft deletion, version comparisons and permission checks for verified sessions.
+Hosts continue to own the schema, session verification, business policies and delivery of events.
+
+### Local validation
+
+- Type checking for the library, tests and examples, lint, formatting, coverage, build, package
+  exports, dependency identity, file publication tests and both documentation locales passed.
+- All 948 Jest tests passed. Packed CJS and ESM tests ran on PostgreSQL 17.12, including same-ID
+  tenants, row locks, version races, transaction reuse and rollback of data and history.
+- A separate loopback mirror served the two new archives while their GitHub commit was local.
+  Fresh installation and upgrades from 1.3.0 and 1.3.1 passed with npm 10, one installation of
+  each peer, matching archive integrity and byte-identical built runtime files. The three consumer
+  audits and the root, production and site audits reported zero findings.
+- A temporary Blueprint consumer at `125b49b` used the same runtime and aligned TypeORM peer.
+  It passed 21 backend checks and 5 browser scenarios. Blueprint dependencies remain unchanged.
+
+### Release requirements
+
+The peer URLs pin `2e782f1c9e81345186391cd2af0c67a39329bff0`. Preserve this exact commit in
+GitHub history. At preparation time its URLs returned HTTP 404 because it had not been pushed.
+For local development before the first push, seed npm's content cache from the checked-in files.
+The lockfile still verifies their SHA-512 digests.
+
+```sh
+npm cache add ./backports/typeorm-0.3.31-sdcorejs.2.tgz
+npm cache add ./backports/bullmq-5.81.6-sdcorejs.1.tgz
+npm ci --prefer-offline
+npm ci --prefix site
+```
+
+After the commit is reachable, run the full CI workflow including `npm run test:postgres`
+against its disposable database and `node scripts/core-release-audit.mjs`. Only fresh results
+from the original HTTPS URLs count as consumer release evidence. The local mirror produced
+no publication receipts. The main branch release workflow may publish to npm.
+
+---
+
+## Historical 1.0.0 preparation
 
 **Date:** 2026-06-08
 **Branch:** `release/0.1.0` (pushed to `origin`, **NOT merged, NOT published**)

@@ -20,8 +20,10 @@ paging dùng POST mà không có `@HttpCode`, vì vậy status thông thường 
 API của bạn yêu cầu status khác, hãy override method trong controller cụ thể và thêm
 `@HttpCode(...)`.
 
-Chủ đích không có route generic cho `all`, paging hàng đã xóa, xóa mềm hoặc restore. `detail` loại
-các hàng đã xóa mềm trừ khi mã ứng dụng gọi repository với `{ withDeleted: true }`.
+DELETE mặc định xóa cứng. `deleteMode: 'soft'` chuyển route này sang `softDelete`.
+Service mặc định lọc bỏ DTO không cho xóa nên HTTP 200 có thể ứng với lô rỗng.
+Dùng `mutationPolicy: 'strict'` để từ chối cả lô khi có bản ghi bị cấm. Tự khai báo route cho
+`all`, phân trang bản ghi đã xóa và khôi phục. `detail` bỏ qua bản ghi đã xóa mềm trừ khi gọi với `{ withDeleted: true }`.
 
 ## Tệp đã tải lên {#uploaded-files}
 

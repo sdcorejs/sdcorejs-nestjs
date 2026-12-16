@@ -2,11 +2,11 @@
  * Marker interface for entity DTOs returned by `BaseService.mapDTO()`.
  *
  * `deletable` / `restorable` are used by `BaseService.delete()` / `.softDelete()` / `.restore()`
- * to filter out rows the caller is not allowed to act on. Default both to `true` in your `mapDTO`
- * implementation unless your domain has explicit permission rules.
+ * to select eligible rows. Set each flag only when domain state permits that operation.
+ * The application must also authorize the caller.
  */
-export interface Dto {
-  id: string;
+export interface Dto<TId extends string | number = string> {
+  id: TId;
   deletable?: boolean;
   restorable?: boolean;
 }

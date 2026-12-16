@@ -4,7 +4,7 @@ layout: home
 hero:
   name: '@sdcorejs/nestjs'
   text: 'Các khối xây dựng NestJS an toàn'
-  tagline: 'Phân vùng tenant TypeORM theo nguyên tắc từ chối mặc định, danh tính request đáng tin cậy, phân quyền, cô lập cache, HTTP đi, tệp, lịch sử, tác vụ, hàng đợi, validation và i18n — được phát hành qua tám entry point ổn định.'
+  tagline: 'Phân vùng tenant TypeORM theo nguyên tắc từ chối mặc định, danh tính request đáng tin cậy, phân quyền, cô lập cache, HTTP đi, tệp, lịch sử, tác vụ, hàng đợi, validation và i18n — được phát hành qua chín entry point ổn định.'
   image:
     src: /images/sdcorejs-logo.png
     alt: Biểu trưng SDCoreJS
@@ -43,7 +43,7 @@ features:
 npm install @sdcorejs/nestjs
 ```
 
-Các peer dependency duy nhất là `@nestjs/common ^11` và `@nestjs/core ^11`. Zod v4 được cài đặt làm
+TypeORM, NestJS Express adapter và BullMQ là peer dùng chung cùng với `@nestjs/common ^11` và `@nestjs/core ^11`. Zod v4 được cài đặt làm
 runtime bắt buộc vì validation thuộc root API; `ioredis`, `jwks-rsa`, `jsonwebtoken` và
 `@aws-sdk/client-s3` vẫn là các runtime tùy chọn theo tính năng.
 Hãy bắt đầu với phần [cài đặt](/vi/guide/installation), sau đó sao chép [ví dụ ứng dụng hoàn chỉnh](/vi/examples/complete-app).
@@ -55,14 +55,21 @@ Hãy bắt đầu với phần [cài đặt](/vi/guide/installation), sau đó s
 | `@sdcorejs/nestjs` | `SdCoreModule`, các primitive context/bảo mật dùng chung, helper response và validation |
 | `@sdcorejs/nestjs/core` | ORM, context, tenancy, audit |
 | `@sdcorejs/nestjs/auth` | JWT/JWKS, permission, lời gọi nội bộ |
+| `@sdcorejs/nestjs/utils` | Gộp tác vụ trùng nhau đang chạy với `SingleFlightService` |
 | `@sdcorejs/nestjs/services` | Cache và HTTP đi |
 | `@sdcorejs/nestjs/validation` | Guard Zod v4 và preset query |
 | `@sdcorejs/nestjs/queue` | Đăng ký BullMQ và lớp worker cơ sở |
 | `@sdcorejs/nestjs/i18n` | Catalog, phân giải ngôn ngữ và envelope exception đã bản địa hóa |
 | `@sdcorejs/nestjs/features` | Tệp đã tải lên, lịch sử thao tác, bộ lập lịch tác vụ phân tán |
 
-Tám đường dẫn này là toàn bộ export map được hỗ trợ. Deep import được chủ đích không hỗ trợ.
+Chín đường dẫn này là toàn bộ export map được hỗ trợ. Deep import được chủ đích không hỗ trợ.
 Xem [tham chiếu entry point](/vi/reference/entry-points) và [danh mục API đầy đủ](/vi/api/).
+
+## Điểm mới trong 1.4 {#new-in-1-4}
+
+Dùng chung transaction cho đọc, ghi và lưu lịch sử. Bật ID số, kiểm tra phiên bản,
+kiểm tra cả lô, xóa mềm và phân quyền theo phiên cho từng tài nguyên.
+[Nâng cấp từ 1.3](/vi/migrations/1.3-to-1.4)
 
 ## Những thay đổi trong 1.1.0 {#what-changed-in-1-1-0}
 

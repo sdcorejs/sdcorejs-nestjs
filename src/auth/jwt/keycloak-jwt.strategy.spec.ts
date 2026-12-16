@@ -16,15 +16,10 @@ import type { JwtConfig } from './types';
 
 /** Reach the `secretOrKeyProvider` passport-jwt was constructed with. */
 const providerOf = (cfg: JwtConfig) => {
-  const captured: { fn?: (...a: unknown[]) => void } = {};
-  // passport-jwt's Strategy stores opts; instead, intercept via the ctor option object.
-  // Simplest: spy on JwksClient + drive the provider passport extracted. We re-create by reading
-  // the private strategy options is brittle, so instead instantiate and pull from the instance.
   const strat = new KeycloakJwtStrategy(cfg) as unknown as {
     _secretOrKeyProvider: (req: unknown, token: string, done: (e: Error | null, key?: string) => void) => void;
   };
-  captured.fn = strat._secretOrKeyProvider;
-  return captured.fn;
+  return strat._secretOrKeyProvider;
 };
 
 const extractorOf = (cfg: JwtConfig) => {

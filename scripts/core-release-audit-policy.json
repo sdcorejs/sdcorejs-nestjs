@@ -1,6 +1,6 @@
 {
   "package": "@sdcorejs/nestjs",
   "allowedFindings": 0,
-  "scopes": ["root", "production", "site", "consumer-fresh", "consumer-upgrade"],
+  "scopes": ["root", "production", "site", "consumer-fresh", "consumer-upgrade", "consumer-upgrade-131"],
   "maxEvidenceAgeMs": 3600000
 }

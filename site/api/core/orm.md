@@ -136,8 +136,8 @@ interface BaseRepositoryOptions {
 | `paging` | `(req: PagingReq<T>, args?: BaseRepositoryArgs<T>) => Promise<PagingRes<T>>` |
 | `pagingDeleted` | Same signature; includes active and soft-deleted rows |
 | `all` | `(filters?, args?) => Promise<T[]>`; deliberately unbounded |
-| `search` | `(keyword, filters?) => Promise<T[]>`; UUID exact lookup or at most 20 configured matches |
-| `detail` | `(id, args?) => Promise<T \| null>`; validates UUID; excludes soft-deleted by default |
+| `search` | `(keyword, filters?) => Promise<T[]>`; exact ID lookup or at most 20 configured matches |
+| `detail` | `(id, args?) => Promise<T \| null>`; validates the configured ID type; excludes soft-deleted by default |
 | `findByIds` | `(ids, args?) => Promise<T[]>`; deduplicated and tenancy-scoped |
 | `create` | `(entity, queryRunner?) => Promise<T>` |
 | `update` | `(entityWithId, queryRunner?) => Promise<T>`; scope columns are immutable |
@@ -207,7 +207,7 @@ DTOs whose policy flag is true.
 | `/search?keyword=...` | `POST` | `ApiResponse.ok(service.search(keyword, bodyFilters))` |
 | `/paging` | `POST` | `ApiResponse.ok(service.paging(body))` |
 | `/:id` | `GET` | `ApiResponse.ok(service.detail(id))` |
-| `/:id` | `DELETE` | Hard delete, then `{ data: null }` |
+| `/:id` | `DELETE` | Hard delete by default, then `{ data: null }` |
 
 It does not add permissions. Override methods or define explicit application controllers with
 `AuthGuard` and `@HasPermission(...)`.
@@ -255,3 +255,18 @@ query and substituted incompatible entity column types.
   small datasets or add an application-specific limit.
 - `unsafe*` accessors bypass tenancy, authorization, affected-row checks and history. Restrict them
   to reviewed infrastructure code.
+
+## Mutation options
+
+- `RepositoryId` accepts a string or number. UUID is the default. For `idType: 'integer'` use a
+  positive int4 primary key, `Dto<number>` and a scalar scope for every extra primary column.
+- `runInTransaction(dataSource, work, existing?)` owns a new runner or joins the caller's active
+  transaction. Service reads and writes accept the same runner.
+- `updateVersioned(id, patch, options)` takes `VersionedUpdateOptions` with `expectedVersion` and
+  optional `transaction`. It checks scope, active state and version together, increments once and
+  returns the saved entity. A failed precondition produces HTTP 412.
+- `BaseServiceOptions` supports `mutationPolicy: 'strict'` for delete, soft delete and restore.
+  `withLockedIds` holds row locks through policy evaluation and the write. Implement this hook in
+  custom adapters for the same guarantee. The default service filters disallowed DTOs.
+- `BaseControllerOptions` supports `deleteMode: 'soft'` on the existing DELETE route.
+  See [the migration guide](/migrations/1.3-to-1.4) for schema requirements.

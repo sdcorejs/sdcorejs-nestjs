@@ -193,7 +193,7 @@ describe('CacheService — resilience (timeout, error swallow, single-flight)', 
     const svc = new CacheService({ operationTimeoutMs: 0 });
     let resolveGet: (v: unknown) => void = () => undefined;
     setBackend(svc, {
-      get: () => new Promise((r) => (resolveGet = r)),
+      get: <T>() => new Promise<T | undefined>((r) => (resolveGet = (value) => r(value as T))),
       set: () => Promise.resolve(),
       del: () => Promise.resolve(),
       clear: () => Promise.resolve(),
@@ -208,10 +208,10 @@ describe('CacheService — resilience (timeout, error swallow, single-flight)', 
     const svc = new CacheService();
     let calls = 0;
     setBackend(svc, {
-      get: async () => {
+      get: async <T>() => {
         calls++;
         await new Promise((r) => setTimeout(r, 20));
-        return 'v';
+        return 'v' as T;
       },
       set: () => Promise.resolve(),
       del: () => Promise.resolve(),

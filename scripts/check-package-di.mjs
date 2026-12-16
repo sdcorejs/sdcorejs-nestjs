@@ -83,6 +83,7 @@ async function assertIdentityConflict(format, { core, auth }) {
     providers: [
       Reflector,
       auth.AuthGuard,
+      auth.VerifiedPermissionGuard,
       {
         provide: auth.PERMISSION_STRATEGY,
         useValue: { load: async () => [], check: () => true },
@@ -101,6 +102,13 @@ async function assertIdentityConflict(format, { core, auth }) {
       getClass: () => SmokeController,
       switchToHttp: () => ({ getRequest: () => request }),
     };
+
+    const verified = moduleRef.get(auth.VerifiedPermissionGuard);
+    await assert.rejects(() => verified.canActivate(executionContext), err => err.getStatus() === 401);
+    await context.run({}, async () => {
+      context.setIdentity({ userId: 'session-user' }, 'verified-principal');
+      assert.equal(await verified.canActivate(executionContext), true);
+    });
 
     await assert.rejects(
       () =>

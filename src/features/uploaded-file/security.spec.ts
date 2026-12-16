@@ -193,7 +193,11 @@ describe('uploaded-file security primitives', () => {
       expect(request).not.toHaveBeenCalled();
 
       const lookup = jest.fn(async () => [{ address: '93.184.216.34', family: 4 as const }]);
-      const successful = jest.fn(async () => ({ status: 200, headers: {}, data: Buffer.from('ok') }));
+      const successful = jest.fn(async (_request: { headers: Record<string, string> }) => ({
+        status: 200,
+        headers: {},
+        data: Buffer.from('ok'),
+      }));
       await secureFetchRemote('https://public.test/file', { enabled: true }, { lookup, request: successful });
       expect(successful).toHaveBeenCalledWith(
         expect.objectContaining({

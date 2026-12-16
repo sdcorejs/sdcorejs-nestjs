@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Reuse transactions across service reads, mutations and history. Add scoped integer IDs,
+  version preconditions, strict batch decisions, soft delete and verified-session permissions.
+- Align shared TypeORM, Express adapter and BullMQ peers. See [upgrade steps](/migrations/1.3-to-1.4).
+
 ## 1.1.0
 
 - Hardened verified identity, gateway trust, tenancy, scoped mutations, cache/HTTP propagation,

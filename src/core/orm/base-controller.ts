@@ -5,6 +5,11 @@ import type { IBaseService } from './base-service.interface';
 import type { Dto } from './types/dto.types';
 import { ApiResponse } from './types/api-response.types';
 
+export interface BaseControllerOptions {
+  /** Default is the existing hard delete. No additional routes are registered. */
+  deleteMode?: 'hard' | 'soft';
+}
+
 /**
  * REST controller skeleton paired with `BaseService<T, TDto>`. Subclass with `@Controller('path')`
  * to mount the standard endpoint set:
@@ -22,8 +27,11 @@ import { ApiResponse } from './types/api-response.types';
  * Add `@HasPermission(...)` per endpoint in your subclass (override + super-call) to enforce
  * permission checks per route.
  */
-export abstract class BaseController<T extends ObjectLiteral, TDto extends Dto> {
-  constructor(protected readonly baseService: IBaseService<T, TDto>) {}
+export abstract class BaseController<T extends ObjectLiteral, TDto extends Dto<string | number>> {
+  constructor(
+    protected readonly baseService: IBaseService<T, TDto>,
+    private readonly controllerOptions: BaseControllerOptions = {},
+  ) {}
 
   @Post('search')
   async search(@Query('keyword') keyword: string, @Body() filters: Filter<T>[]) {
@@ -42,7 +50,8 @@ export abstract class BaseController<T extends ObjectLiteral, TDto extends Dto> 
 
   @Delete(':id')
   async delete(@Param('id') id: string) {
-    await this.baseService.delete(id);
+    if (this.controllerOptions.deleteMode === 'soft') await this.baseService.softDelete(id);
+    else await this.baseService.delete(id);
     return ApiResponse.noContent();
   }
 }

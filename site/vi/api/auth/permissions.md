@@ -139,3 +139,11 @@ reindex() {}
   `IInternalContextEnricher`.
 - Decorator permission của route là metadata, không phải đăng ký guard. Luôn áp dụng `AuthGuard`
   cục bộ hoặc global.
+
+## Phiên đã xác thực {#verified-sessions}
+
+Đặt guard kiểm tra phiên của ứng dụng trước `VerifiedPermissionGuard`. Sau khi xác minh phiên và
+tư cách thành viên, guard đầu gọi `ContextService.setIdentity` với nguồn `'verified-principal'`.
+Guard thứ hai yêu cầu ID người dùng và kiểm tra `@HasPermission`. Khi cần quyền mà danh sách
+chưa có, guard gọi `IPermissionStrategy.load`. Danh sách `[]` không cấp mã quyền nào. Chỉ có
+header hoặc `req.user` thì chưa đủ để xác lập danh tính đã xác thực.

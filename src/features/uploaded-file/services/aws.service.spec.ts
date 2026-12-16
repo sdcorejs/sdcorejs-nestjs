@@ -386,7 +386,10 @@ describe('AwsUploadedFileStorage', () => {
       storage.createDownloadUrl({
         key: 'private/key',
         expiresInSeconds: 60,
+        // Exercise nullable values from older untyped clients.
+        // @ts-expect-error null is outside the public download contract
         contentType: null,
+        // @ts-expect-error null is outside the public download contract
         contentDisposition: null,
       }),
     ).rejects.toThrow(/^S3 download URL creation failed$/);

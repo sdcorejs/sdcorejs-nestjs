@@ -19,6 +19,12 @@ tích hợp sẵn cộng với override của ứng dụng.
 | `core.context.verified-principal-invalid` | 401 | Ánh xạ principal không tạo ra danh tính đáng tin cậy |
 | `core.context.identity-conflict` | 401 | Danh tính JWT và trusted gateway xung đột |
 | `core.repository.invalid-uuid` | 400 | ID mutation/detail của repository không hợp lệ |
+| `core.repository.invalid-id` | 400 | Mã định danh không hợp lệ |
+| `core.repository.invalid-version` | 400 | Phiên bản yêu cầu không hợp lệ |
+| `core.repository.invalid-patch` | 400 | Dữ liệu sửa có cột do hệ thống quản lý |
+| `core.repository.version-conflict` | 412 | Điều kiện về phiên bản không khớp |
+| `core.repository.mutation-denied` | 403 | Lô nghiêm ngặt có bản ghi bị từ chối |
+| `core.repository.no-change` | 409 | Thao tác nghiêm ngặt không thay đổi bản ghi nào |
 | `core.repository.invalid-field-name` | 400 | Cú pháp field của filter không an toàn |
 | `core.repository.invalid-sort-field` | 400 | Cú pháp field sắp xếp không an toàn |
 | `core.repository.column-not-found` | 400 | Cột entity đã phân giải không tồn tại |

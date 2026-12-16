@@ -51,21 +51,22 @@ existing applications.
 npm install @sdcorejs/nestjs
 ```
 
-Version 1.3.1 uses reviewed TypeORM/Nest dependency backports through immutable GitHub
-tarball peers. npm installs them automatically while preserving shared DI identities.
-See the [1.3.1 dependency security notes](./docs/migration-1.3.1-security.md), including
-download requirements for restricted registry environments.
+Version 1.4.0 adds scoped integer IDs, caller-owned transactions across service mutations,
+strict batch checks, optional soft deletion, optimistic concurrency and permission checks for
+verified sessions. See the [1.4 upgrade guide](./docs/migration-1.4.md) before installing.
 
 ### Peer dependencies
 
-Only **two** — every NestJS app already has them:
+| Package | Version |
+| --- | --- |
+| `@nestjs/common` and `@nestjs/core` | `^11.0.0` |
+| `typeorm` | 0.3.31, metadata revision 2 |
+| `@nestjs/platform-express` | 11.2.8, metadata revision 1 |
+| `bullmq` | 5.81.6, metadata revision 1 |
 
-| Package          | Version   |
-| ---------------- | --------- |
-| `@nestjs/common` | `^11.0.0` |
-| `@nestjs/core`   | `^11.0.0` |
-
-They stay peers so the library shares your app's DI container (one NestJS instance, no duplicated injectors).
+The last three peers use [reproducible metadata backports](https://github.com/sdcorejs/sdcorejs-nestjs/tree/main/backports).
+npm needs HTTPS access to `raw.githubusercontent.com` to fetch them. Keep a single installation
+of each peer so Nest can share class identities with the host. Check lockfiles during upgrades.
 
 ### Bundled (`dependencies`)
 
@@ -77,13 +78,10 @@ Installed automatically with the package — you never add these yourself:
 | `@nestjs/typeorm` `^11`          | TypeORM module                                                  |
 | `@nestjs/bullmq` `^11`           | BullMQ queue module                                             |
 | `@nestjs/schedule` `^6`          | `@Cron` for file cleanup                                        |
-| `@nestjs/platform-express` `^11` | `FileInterceptor`                                               |
-| `typeorm` `^0.3`                 | ORM core                                                        |
 | `reflect-metadata` `^0.2`        | Decorator metadata                                              |
 | `rxjs` `^7.8`                    | RxJS                                                            |
-| `@sdcorejs/utils` `^1.1`         | `Filter` / `PagingReq` / `Order` models + `ValidationUtilities` |
-| `axios` `^1.18`                  | HTTP client                                                     |
-| `bullmq` `^5`                    | BullMQ core                                                     |
+| `@sdcorejs/utils` `^1.2`         | `Filter` / `PagingReq` / `Order` models + `ValidationUtilities` |
+| `axios` `^1.20`                  | HTTP client                                                     |
 | `passport` `^0.7`                | Passport                                                        |
 | `passport-jwt` `^4`              | JWT passport strategy                                           |
 | `zod` `^4`                       | Root and `/validation` request validation APIs                  |
@@ -282,6 +280,13 @@ and affected-row protection; keep them inside reviewed maintenance code.
 ---
 
 ## Permissions
+
+For opaque application sessions, run your session guard first. After verifying the session,
+it must call `ContextService.setIdentity(principal, 'verified-principal', user)`. Apply
+`VerifiedPermissionGuard` from `@sdcorejs/nestjs/auth` next to enforce the same permission
+decorators without invoking Passport JWT. The guard rejects missing identity and header-only
+identity. An explicit empty permission array denies access to decorated routes. Leave
+`permissions` undefined to load them from the strategy. Record-level rules belong to the host.
 
 Permission codes are resolved by **your** `IPermissionStrategy.load(ctx)` once per request and cached. `AuthGuard` reads the route's `@HasPermission` / `@HasAnyPermission` metadata and enforces it.
 
@@ -607,6 +612,24 @@ scope; never log secrets or raw keys. See [cache and non-cache examples](https:/
 
 ## ORM base classes
 
+In 1.4, existing resources keep UUID detail checks, hard deletion and DTO filtering by default.
+For new resources, see the [typed example](https://github.com/sdcorejs/sdcorejs-nestjs/blob/main/examples/src/transaction.example.ts)
+and [migration notes](./docs/migration-1.4.md). A service can use `mutationPolicy: 'strict'` to
+reject a whole batch before writing. A controller can select `deleteMode: 'soft'` independently.
+
+```ts
+import { runInTransaction } from '@sdcorejs/nestjs/core';
+
+await runInTransaction(dataSource, async transaction => {
+  await service.updateVersioned(id, { title }, { expectedVersion, transaction });
+  await service.softDelete(previousId, transaction);
+});
+```
+
+Use a top-level `@VersionColumn()` for `updateVersioned`. The write compares the supplied version,
+scope and active-row state in SQL and returns HTTP 412 when no row matches. Existing `update`
+continues to be unconditional. No new routes are registered.
+
 `BaseController` → `BaseService` → `BaseRepository`, parameterized by entity `T` and DTO `TDto`.
 
 ```ts
@@ -635,8 +658,8 @@ export class ProductRepository extends BaseRepository<Product> {
 `detail(id)` excludes soft-deleted rows by default; repository callers must pass
 `{ withDeleted: true }` explicitly to include them. Paging is zero-based (`pageNumber: 0` is the
 first page), defaults to 10 rows, and caps `pageSize` at 200. `all()` (unbounded full-table read),
-`pagingDeleted`, soft-delete and restore live on `BaseService`/`BaseRepository` but are **not**
-exposed by the controller — add an endpoint only for a reviewed resource. The exact default HTTP
+`pagingDeleted`, restore and a dedicated soft-delete route are **not**
+exposed by the controller. The existing DELETE route can delegate to `softDelete` — add an endpoint only for a reviewed resource. The exact default HTTP
 statuses/envelopes are listed in the
 [REST reference](https://sdcorejs.github.io/sdcorejs-nestjs/reference/rest-endpoints).
 

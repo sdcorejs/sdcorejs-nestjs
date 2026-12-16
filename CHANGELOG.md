@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+### Minor Changes
+
+- Share a caller-owned TypeORM transaction through every service write, including imports, policy reads and deletes. Validate the runner and its manager against the same DataSource. Add `runInTransaction` to join or own one transaction.
+- Add opt-in positive integer IDs with scalar primary-key scopes, `Dto<number>` and `updateVersioned` for atomic version checks. Preserve existing UUID defaults and the built-in UUID history schema.
+- Add strict batch mutation policy with scoped row locks in `BaseRepository` and an optional soft-delete mode for the existing DELETE route. Legacy filtering and hard deletion remain the defaults.
+- Add `VerifiedPermissionGuard` to share permission metadata with application-verified sessions. Preserve the existing JWT guard.
+- Update TypeORM and BullMQ dependency metadata to use glob 14.0.9 and semver 7.8.6. BullMQ now resolves as a shared peer. See [migration notes](./docs/migration-1.4.md).
+- Align agent instructions, import aliases, EN/VI documentation, type checks including tests, and the packed PostgreSQL and upgrade gates.
+
 ## 1.3.1
 
 ### Patch Changes

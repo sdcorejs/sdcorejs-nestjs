@@ -51,6 +51,6 @@ sau mỗi lần reclaim.
 
 ## Package import hoặc định danh DI thất bại {#package-import-or-di-identity-fails}
 
-Dùng một trong tám import đã được tài liệu hóa, giữ các phiên bản Nest/TypeORM tương thích được
+Dùng một trong chín import đã được tài liệu hóa, giữ các phiên bản Nest/TypeORM tương thích được
 hoist và tránh deep import `/dist`. Chạy `npm ls`, export check của package và DI smoke test trong
 một bản cài đặt sạch.

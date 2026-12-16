@@ -136,8 +136,8 @@ interface BaseRepositoryOptions {
 | `paging` | `(req: PagingReq<T>, args?: BaseRepositoryArgs<T>) => Promise<PagingRes<T>>` |
 | `pagingDeleted` | Cùng signature; bao gồm cả hàng active và soft-delete |
 | `all` | `(filters?, args?) => Promise<T[]>`; chủ ý không giới hạn |
-| `search` | `(keyword, filters?) => Promise<T[]>`; tra UUID exact hoặc tối đa 20 kết quả đã cấu hình |
-| `detail` | `(id, args?) => Promise<T \| null>`; validation UUID; mặc định loại soft-delete |
+| `search` | `(keyword, filters?) => Promise<T[]>`; tra chính xác ID hoặc tối đa 20 kết quả đã cấu hình |
+| `detail` | `(id, args?) => Promise<T \| null>`; kiểm tra kiểu ID đã cấu hình; mặc định loại soft-delete |
 | `findByIds` | `(ids, args?) => Promise<T[]>`; loại trùng và áp dụng tenancy scope |
 | `create` | `(entity, queryRunner?) => Promise<T>` |
 | `update` | `(entityWithId, queryRunner?) => Promise<T>`; cột scope là bất biến |
@@ -207,7 +207,7 @@ lên DTO có cờ policy tương ứng là true.
 | `/search?keyword=...` | `POST` | `ApiResponse.ok(service.search(keyword, bodyFilters))` |
 | `/paging` | `POST` | `ApiResponse.ok(service.paging(body))` |
 | `/:id` | `GET` | `ApiResponse.ok(service.detail(id))` |
-| `/:id` | `DELETE` | Hard delete, sau đó `{ data: null }` |
+| `/:id` | `DELETE` | Mặc định xóa cứng, sau đó `{ data: null }` |
 
 Nó không thêm permission. Override method hoặc định nghĩa controller ứng dụng rõ ràng với
 `AuthGuard` và `@HasPermission(...)`.
@@ -256,3 +256,18 @@ và thay thế các kiểu cột entity không tương thích.
   đã biết hoặc thêm giới hạn riêng của ứng dụng.
 - Accessor `unsafe*` bypass tenancy, authorization, kiểm tra số hàng bị tác động và history. Giới
   hạn chúng trong mã hạ tầng đã review.
+
+## Tùy chọn ghi dữ liệu {#mutation-options}
+
+- `RepositoryId` nhận chuỗi hoặc số. Mặc định dùng UUID. Với `idType: 'integer'`, dùng khóa chính
+  int4 dương, `Dto<number>` và một giá trị scope đơn cho mỗi cột khóa chính bổ sung.
+- `runInTransaction(dataSource, work, existing?)` tạo runner mới hoặc tham gia transaction đang
+  hoạt động của bên gọi. Service nhận cùng runner cho thao tác đọc và ghi.
+- `updateVersioned(id, patch, options)` nhận `VersionedUpdateOptions` gồm `expectedVersion` và
+  `transaction` tùy chọn. Lệnh ghi kiểm tra đồng thời scope, trạng thái và phiên bản, tăng phiên
+  bản một lần rồi trả về bản ghi đã lưu. Nếu điều kiện không khớp, API trả HTTP 412.
+- `BaseServiceOptions` hỗ trợ `mutationPolicy: 'strict'` cho xóa, xóa mềm và khôi phục.
+  `withLockedIds` giữ khóa hàng suốt lúc kiểm tra chính sách và ghi. Adapter tùy chỉnh cần triển
+  khai hàm này để có cùng bảo đảm. Mặc định service lọc bỏ DTO không cho phép thao tác.
+- `BaseControllerOptions` hỗ trợ `deleteMode: 'soft'` trên route DELETE hiện có.
+  Xem yêu cầu về schema trong [hướng dẫn nâng cấp](/vi/migrations/1.3-to-1.4).

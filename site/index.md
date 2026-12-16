@@ -4,7 +4,7 @@ layout: home
 hero:
   name: '@sdcorejs/nestjs'
   text: 'Secure NestJS building blocks'
-  tagline: 'Fail-closed TypeORM tenancy, trusted request identity, authorization, cache isolation, outbound HTTP, files, history, jobs, queues, validation, and i18n — shipped as eight stable entry points.'
+  tagline: 'Fail-closed TypeORM tenancy, trusted request identity, authorization, cache isolation, outbound HTTP, files, history, jobs, queues, validation, and i18n — shipped as nine stable entry points.'
   image:
     src: /images/sdcorejs-logo.png
     alt: SDCoreJS logo
@@ -43,7 +43,7 @@ features:
 npm install @sdcorejs/nestjs
 ```
 
-The only peer dependencies are `@nestjs/common ^11` and `@nestjs/core ^11`. Zod v4 is installed as a
+TypeORM, the NestJS Express adapter and BullMQ are shared peers alongside `@nestjs/common ^11` and `@nestjs/core ^11`. Zod v4 is installed as a
 required runtime because validation is part of the root API; `ioredis`, `jwks-rsa`, `jsonwebtoken`,
 and `@aws-sdk/client-s3` remain optional feature runtimes.
 Start with [installation](/guide/installation), then copy the [complete application example](/examples/complete-app).
@@ -55,14 +55,21 @@ Start with [installation](/guide/installation), then copy the [complete applicat
 | `@sdcorejs/nestjs` | `SdCoreModule`, common context/security primitives, response and validation helpers |
 | `@sdcorejs/nestjs/core` | ORM, context, tenancy, audit |
 | `@sdcorejs/nestjs/auth` | JWT/JWKS, permissions, internal calls |
+| `@sdcorejs/nestjs/utils` | Deduplicate concurrent work with `SingleFlightService` |
 | `@sdcorejs/nestjs/services` | Cache and outbound HTTP |
 | `@sdcorejs/nestjs/validation` | Zod v4 guards and query presets |
 | `@sdcorejs/nestjs/queue` | BullMQ registration and worker base class |
 | `@sdcorejs/nestjs/i18n` | Catalogs, language resolution, localized exception envelopes |
 | `@sdcorejs/nestjs/features` | Uploaded files, action history, distributed job scheduler |
 
-These eight paths are the complete supported export map. Deep imports are intentionally unsupported.
+These nine paths are the complete supported export map. Deep imports are intentionally unsupported.
 See the [entry-point reference](/reference/entry-points) and [full API catalog](/api/).
+
+## New in 1.4
+
+Share one transaction across reads, writes and history. Enable integer IDs, version checks,
+strict batches, soft delete and session permissions per resource.
+[Upgrade from 1.3](/migrations/1.3-to-1.4)
 
 ## What changed in 1.1.0
 

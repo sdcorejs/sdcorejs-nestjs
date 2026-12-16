@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Column } from 'typeorm';
 import type { ClassRef } from '../types/class-ref.types';
 import type { UserSnapshot } from '../types/user-snapshot.types';
-import { WithTimestamps, type Constructor } from './with-timestamps';
+import { WithTimestamps } from './with-timestamps';
 
 /** Metadata key set on classes that opt into audit filling via `WithAudit`. */
 export const AUDIT_ENABLED_METADATA = 'sdcore:audit:enabled';
@@ -15,7 +15,7 @@ export const AUDIT_ENABLED_METADATA = 'sdcore:audit:enabled';
  * @example
  * class Product extends WithAudit(BaseEntity) {}
  */
-export function WithAudit<TBase extends Constructor>(Base: TBase) {
+export function WithAudit<TBase extends ClassRef<object>>(Base: TBase) {
   const Timestamped = WithTimestamps(Base);
 
   abstract class Audited extends Timestamped {

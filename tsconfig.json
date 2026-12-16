@@ -26,17 +26,13 @@
     "noUnusedParameters": false,
     "paths": {
       "@sdcorejs/nestjs": ["src/index.ts"],
-      "@sdcorejs/nestjs/orm": ["src/orm/index.ts"],
-      "@sdcorejs/nestjs/context": ["src/context/index.ts"],
-      "@sdcorejs/nestjs/tenancy": ["src/tenancy/index.ts"],
-      "@sdcorejs/nestjs/audit": ["src/audit/index.ts"],
-      "@sdcorejs/nestjs/permission": ["src/permission/index.ts"],
-      "@sdcorejs/nestjs/cache": ["src/cache/index.ts"],
-      "@sdcorejs/nestjs/http": ["src/http/index.ts"],
-      "@sdcorejs/nestjs/jwt": ["src/jwt/index.ts"],
+      "@sdcorejs/nestjs/core": ["src/core/index.ts"],
+      "@sdcorejs/nestjs/auth": ["src/auth/index.ts"],
+      "@sdcorejs/nestjs/services": ["src/services/index.ts"],
       "@sdcorejs/nestjs/validation": ["src/validation/index.ts"],
       "@sdcorejs/nestjs/queue": ["src/queue/index.ts"],
       "@sdcorejs/nestjs/i18n": ["src/i18n/index.ts"],
+      "@sdcorejs/nestjs/features": ["src/features/index.ts"],
       "@sdcorejs/nestjs/utils": ["src/utils/index.ts"]
     }
   },
