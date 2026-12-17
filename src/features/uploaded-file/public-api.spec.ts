@@ -52,6 +52,13 @@ describe('uploaded-file public API', () => {
       .columns.filter(({ target }) => target === entity)
       .map(({ propertyName }) => propertyName);
 
+    for (const [propertyName, name] of [
+      ['uploadExpiresAt', 'uploadExpiredAt'],
+      ['expiresAt', 'expiredAt'],
+      ['updatedAt', 'modifiedAt'],
+    ]) {
+      expect(getMetadataArgsStorage().columns.find((c) => c.target === entity && c.propertyName === propertyName)?.options.name).toBe(name);
+    }
     expect(columns).toEqual(
       expect.arrayContaining([
         'fileName',
@@ -64,8 +71,10 @@ describe('uploaded-file public API', () => {
         'status',
         'pendingKey',
         'isTemporary',
-        'uploadExpiredAt',
-        'expiredAt',
+        'uploadExpiresAt',
+        'expiresAt',
+        'updatedAt',
+        'attachmentCount',
         'completedAt',
         'disposition',
         'checksum',

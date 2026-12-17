@@ -77,14 +77,14 @@ export class ProductService extends BaseService<Product, ProductDto> {
       id: entity.id,
       sku: entity.sku,
       name: entity.name,
-      deletable: true,
-      restorable: Boolean(entity.deletedAt),
+      canDelete: true,
+      canRestore: Boolean(entity.deletedAt),
     };
   }
 }
 ```
 
-`deletable` and `restorable` are service-level policy flags. `delete()`, `softDelete()`, and
+`canDelete` and `canRestore` are service-level policy flags. `delete()`, `softDelete()`, and
 `restore()` act only on DTOs whose corresponding flag is true.
 
 ## Controller and actual HTTP behavior
@@ -111,9 +111,10 @@ export class ProductController extends BaseController<Product, ProductDto> {
 There is no `@HttpCode(204)` on delete. Override a route and add `@HttpCode(...)` if your
 application needs another contract.
 
-`all()`, `pagingDeleted()`, soft delete, restore, create, update, and import are service/repository
-APIs but are not exposed by `BaseController`. Add explicit application routes with permissions and
-validation.
+Add explicit routes with permission checks and validation for `all()`, `pagingDeleted()`,
+restore, create, update and import. On `BaseController`, `deleteMode: 'soft'` changes only the
+existing DELETE route. On the service, `mutationPolicy: 'strict'` checks the entire batch
+under a row lock with the built-in repository. See [migration steps](/migrations/1.3-to-1.4).
 
 ## Paging, filters, relations, and search
 
@@ -170,3 +171,7 @@ Tenancy and relation scope, filters, sorting, paging and DTO mapping still apply
 UUID-search shortcut applies tenancy scope but ignores caller filters; use a filtered `paging`
 request with an exact `id` filter when extra business predicates must also apply.
 QueryRunner is a server-side API only: `BaseController` does not bind it from HTTP input.
+
+Use `runInTransaction` to compose service mutations. Pass the runner last to `create`,
+`import`, `update`, `delete`, `softDelete` and `restore`. Pass it in the options for
+`updateVersioned`. Let failures reach the transaction owner so data and history roll back together.

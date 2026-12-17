@@ -17,7 +17,7 @@ export interface ActionHistoryModuleOptions extends ActionHistorySecurityOptions
   global?: boolean;
   /**
    * Register `ActionHistoryService` as the `BaseRepository` history recorder so repositories created
-   * with `{ logHistory: true }` auto-write action-history rows on create/update/delete. Default `true`.
+   * with `{ logHistory: true }` record creates, updates, deletes, restores and imports. Default `true`.
    */
   registerAsHistoryRecorder?: boolean;
 }

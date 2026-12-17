@@ -19,6 +19,12 @@ English/Vietnamese catalogs plus application overrides.
 | `core.context.verified-principal-invalid` | 401 | Principal mapping did not yield trusted identity |
 | `core.context.identity-conflict` | 401 | JWT and trusted-gateway identity conflict |
 | `core.repository.invalid-uuid` | 400 | Repository mutation/detail ID is invalid |
+| `core.repository.invalid-id` | 400 | Invalid identifier |
+| `core.repository.invalid-version` | 400 | Invalid expected version |
+| `core.repository.invalid-patch` | 400 | Patch contains a managed column |
+| `core.repository.version-conflict` | 412 | Version precondition failed |
+| `core.repository.mutation-denied` | 403 | Strict batch contains a denied record |
+| `core.repository.no-change` | 409 | Strict mutation reported no change |
 | `core.repository.invalid-field-name` | 400 | Filter field syntax is unsafe |
 | `core.repository.invalid-sort-field` | 400 | Sort field syntax is unsafe |
 | `core.repository.column-not-found` | 400 | Resolved entity column does not exist |

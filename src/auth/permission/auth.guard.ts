@@ -1,4 +1,4 @@
-import { type ExecutionContext, ForbiddenException, Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
+import { type ExecutionContext, Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard as PassportAuthGuard } from '@nestjs/passport';
 import type { IncomingMessage } from 'node:http';
@@ -8,6 +8,7 @@ import { CONTEXT_IDENTITY_CONFIG } from '../../core/context/tokens';
 import type { RequestContext, ResolvedContextIdentity, ResolvedContextIdentityOptions } from '../../core/context/types';
 import { apiError } from '../../core/orm/types/api-response.types';
 import type { IPermissionStrategy } from './strategy.interface';
+import { enforcePermissions } from './verified-permission.guard';
 import { PERMISSION_METADATA_KEY, PERMISSION_STRATEGY } from './tokens';
 
 const RESOLVED_PERMISSIONS_FOR = Symbol('sdcore:permission:resolved-for');
@@ -64,16 +65,7 @@ export class AuthGuard extends PassportAuthGuard('jwt') {
     const codes = req.permissions ?? [];
     // Mirror resolved codes into the context so ContextService.hasPermission() works downstream.
     this.contextService?.set('permissions', codes);
-    const check = this.strategy.check ?? ((cs: string[], r: string): boolean => cs.includes(r));
-    const allowed = required.some((r) => check(codes, r));
-    if (!allowed) {
-      throw new ForbiddenException(
-        apiError('core.permission.forbidden', 'You do not have permission to perform this action', {
-          required,
-        }),
-      );
-    }
-    return true;
+    return enforcePermissions(this.strategy, required, codes);
   }
 
   private async syncVerifiedIdentity(req: RequestWithPermissions): Promise<ResolvedContextIdentity> {

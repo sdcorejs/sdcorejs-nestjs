@@ -42,8 +42,8 @@ for (const [name, change] of [
 function publication() {
   const now = Date.parse('2026-11-05T10:00:00Z');
   const identity = { source: 'a'.repeat(64), inputs: 'b'.repeat(64) };
-  return { now, pkg: { name: policy.package, version: '1.3.1' }, identity,
-    packed: { package: policy.package, version: '1.3.1', integrity: testIntegrity, decision: 'PASS_NO_TEST_TOOLING_IN_RUNTIME' },
+  return { now, pkg: { name: policy.package, version: '1.4.0' }, identity,
+    packed: { package: policy.package, version: '1.4.0', integrity: testIntegrity, decision: 'PASS_NO_TEST_TOOLING_IN_RUNTIME' },
     receipts: policy.scopes.map((scope) => ({ scope, at: new Date(now).toISOString(), decision: 'PASS', findings: 0, identity: { ...identity }, integrity: testIntegrity, postgres: true })),
   };
 }
@@ -82,7 +82,7 @@ for (const mode of ['clean', 'dependency', 'bundle', 'config', 'tool-file', 'arc
         ] }]) };
       }
       if (mode === 'archive-error') return { status: 2, stdout: '' };
-      return { status: 0, stdout: args.at(-1) === 'package/package.json' ? JSON.stringify({ name: policy.package, version: '1.3.1',
+      return { status: 0, stdout: args.at(-1) === 'package/package.json' ? JSON.stringify({ name: policy.package, version: '1.4.0',
         dependencies: mode === 'dependency' ? { deepmerge: '4.3.1' } : {} }) : mode === 'bundle' ? "require('deepmerge')" : 'module.exports={};' };
     };
     if (mode === 'clean') assert.equal(checkPackedRuntime({ cwd, run }).decision, 'PASS_NO_TEST_TOOLING_IN_RUNTIME');

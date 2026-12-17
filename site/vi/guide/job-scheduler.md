@@ -106,7 +106,7 @@ Không dùng ID hàng cơ sở dữ liệu hoặc owner token làm khóa khử t
 
 | Tùy chọn | Mặc định | Quy tắc |
 | --- | --- | --- |
-| `leaseMs` | 15 phút | số nguyên an toàn lớn hơn 2 |
+| `leaseMs` | 15 phút | số nguyên từ 3 đến 2147483647 |
 | `heartbeatMs` | min(60 giây, lease/3) | 0 hoặc số nguyên an toàn nhỏ hơn lease/2 |
 
 Đặt lease cao hơn độ trễ thực tế và heartbeat thấp hơn một nửa lease một khoảng an toàn:

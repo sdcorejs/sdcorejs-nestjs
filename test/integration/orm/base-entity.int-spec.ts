@@ -48,9 +48,9 @@ describe('BaseEntity + mixins (TypeORM metadata)', () => {
     expect(cols(TimestampedEntity)).toEqual(['createdAt', 'deletedAt', 'id', 'name', 'updatedAt']);
   });
 
-  it('WithAudit adds timestamps + createdBy/modifiedBy/creator/modifier', () => {
+  it('WithAudit adds timestamps + createdBy/updatedBy and matching snapshots', () => {
     expect(cols(AuditedEntity)).toEqual(
-      ['createdAt', 'createdBy', 'creator', 'deletedAt', 'id', 'modifiedBy', 'modifier', 'name', 'updatedAt'].sort(),
+      ['createdAt', 'createdBy', 'createdBySnapshot', 'deletedAt', 'id', 'updatedBy', 'updatedBySnapshot', 'name', 'updatedAt'].sort(),
     );
   });
 

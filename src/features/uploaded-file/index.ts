@@ -5,3 +5,6 @@ export * from './uploaded-file.module';
 export * from './uploaded-file.controller';
 export * from './migrations';
 export * from './publication';
+export * from './file-attachment.entity';
+export { UploadedFile as StoredFile } from './uploaded-file.entity';
+export { UploadedFileService as FileStorageService } from './services/uploaded-file.service';

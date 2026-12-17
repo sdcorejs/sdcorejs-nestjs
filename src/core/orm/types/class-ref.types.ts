@@ -5,4 +5,4 @@
  * entity class as target. `Reflect.getMetadata` ultimately treats this as an object, but
  * `Function` is banned by the ESLint config so we declare the shape explicitly.
  */
-export type ClassRef = abstract new (...args: any[]) => any;
+export type ClassRef<T = any> = abstract new (...args: any[]) => T;

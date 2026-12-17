@@ -19,9 +19,10 @@ For `@Controller('products') class ProductController extends BaseController<...>
 are POST handlers without `@HttpCode`, so Nest's normal status is 201. If your API contract requires
 different statuses, override the method in the concrete controller and add `@HttpCode(...)`.
 
-There are intentionally no generic routes for `all`, deleted-row paging, soft delete, or restore.
-`detail` excludes soft-deleted rows unless application code calls the repository with
-`{ withDeleted: true }`.
+The default DELETE performs a hard delete. `deleteMode: 'soft'` routes it to `softDelete`.
+The default service filters out disallowed DTOs, so HTTP 200 may represent an empty batch.
+Use `mutationPolicy: 'strict'` to reject a denied batch. Expose `all`, deleted-row paging
+and restore explicitly. `detail` excludes archived rows unless called with `{ withDeleted: true }`.
 
 ## Uploaded files
 

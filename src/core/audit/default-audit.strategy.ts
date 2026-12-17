@@ -5,9 +5,9 @@ import type { RequestContext } from '../context/types';
 import type { IAuditStrategy } from './strategy.interface';
 
 /**
- * Default audit strategy filling `createdBy` + `modifiedBy` from `ctx.userId`.
+ * Default audit strategy filling `createdBy` + `updatedBy` from `ctx.userId`.
  *
- * Lib intentionally does NOT populate `creator` / `modifier` jsonb snapshots — those
+ * Lib intentionally does NOT populate `createdBySnapshot` / `updatedBySnapshot` jsonb snapshots — those
  * carry domain-shaped user info (e.g. username, fullName, role). Subclass to add snapshot
  * filling that reads from `ctx.custom`, `ctx.user`, or your own auth provider.
  *
@@ -23,14 +23,14 @@ export class DefaultAuditStrategy implements IAuditStrategy {
     const userId = ctx.userId ?? this.context?.userId;
     if (!userId) return;
     if (entity.createdBy == null) entity.createdBy = userId;
-    if (entity.modifiedBy == null) entity.modifiedBy = userId;
+    if (entity.updatedBy == null) entity.updatedBy = userId;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onUpdate(entity: DeepPartial<any>, ctx: RequestContext): void {
     const userId = ctx.userId ?? this.context?.userId;
     if (!userId) return;
-    entity.modifiedBy = userId;
+    entity.updatedBy = userId;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

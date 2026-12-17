@@ -140,3 +140,11 @@ reindex() {}
   `IInternalContextEnricher`.
 - Route permission decorators are metadata, not a guard registration. Always apply `AuthGuard`
   locally or globally.
+
+## Verified sessions
+
+Run the application's session guard before `VerifiedPermissionGuard`. After verifying the session
+and membership, the first guard calls `ContextService.setIdentity` with source `'verified-principal'`.
+The second guard requires a user ID and checks `@HasPermission`. Omitted permissions trigger
+`IPermissionStrategy.load` when required. An explicit `[]` grants no codes. A header or `req.user`
+alone cannot establish verified identity.

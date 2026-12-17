@@ -10,7 +10,7 @@ hoặc đăng ký làm history recorder được `BaseRepository({ logHistory: t
 | Export | Loại | Mục đích |
 | --- | --- | --- |
 | `ActionHistory` | entity class | Hàng PostgreSQL `action-history` |
-| `ActionHistoryType` | enum | `CREATE`, `UPDATE`, `DELETE` |
+| `ActionHistoryType` | enum | `CREATE`, `UPDATE`, `DELETE`, `SOFT_DELETE`, `RESTORE`, `IMPORT`, `CUSTOM` |
 | `ActionHistorySaveReq<T>` | interface | Request ghi thủ công |
 | `ActionHistoryDTO<T>` | interface | Hàng đã serialize |
 | `ActionHistoryActor`, `ActionHistoryActorResolver` | type | Ánh xạ actor theo từng request |
@@ -53,7 +53,7 @@ ActionHistoryModule.forRoot({
 });
 ```
 
-Thêm `ActionHistory` vào datasource. Entity dùng enum PostgreSQL, UUID và snapshot JSONB. `global`
+Thêm `ActionHistory` vào datasource. Khóa sự kiện dùng UUID. Khóa tài nguyên và tác nhân dùng chuỗi, snapshot dùng JSONB. `global`
 và `registerAsHistoryRecorder` đều mặc định là `true`. `retentionDays` chỉ là gợi ý vận hành; thư
 viện không bao giờ tự động xóa history.
 
@@ -119,8 +119,8 @@ Trang bắt đầu từ 0. Giá trị tối đa được cấu hình mặc đị
 100,000. Kết quả sắp mới nhất trước và trả `{ items, total }`.
 
 Quyền đọc bị từ chối trừ khi `authorizeRead` trả chính xác `true`. Thiếu tenant, query không hợp lệ,
-policy từ chối/ném lỗi và dữ liệu bị thiếu đều tạo 404 `core.history.not-found`, ngăn enumeration
-resource. Predicate SQL bao gồm tenant, table và table ID.
+policy từ chối hoặc phát sinh lỗi đều trả 404 `core.history.not-found`. Điều kiện SQL bao gồm
+tenant, bảng và ID tài nguyên. Tài nguyên đã được cấp quyền nhưng chưa có sự kiện sẽ trả về trang rỗng.
 
 ## Che dữ liệu và giới hạn snapshot {#snapshot-redaction-and-limits}
 
@@ -154,3 +154,23 @@ controller riêng của ứng dụng.
   retention rõ ràng bên ngoài thư viện.
 - Hàng này là audit trail, không phải bằng chứng chống giả mạo bằng mật mã. Dùng sink append-only
   bên ngoài nếu cần bảo đảm tính bất biến.
+
+## Sự kiện kiểm toán {#audit-events}
+
+`AuditLog` và `AuditLogService` dùng lại entity và provider lịch sử. Truyền `AuditLogInput` vào
+`record` để ghi sự kiện nghiệp vụ. `AuditOperation` mô tả loại thao tác, còn `action` là tên hành
+động nghiệp vụ. `AuditActorType` phân biệt người dùng, dịch vụ, job và hệ thống. Lấy tenant và
+tác nhân từ context đáng tin cậy. Đặt `requestId` và `correlationId` trong context để truy vết.
+`occurredAt` là thời điểm sự kiện xảy ra và `createdAt` là thời điểm ghi dữ liệu.
+
+```ts
+await history.record({
+  resourceType: 'Order', resourceId: 42, operation: 'CUSTOM', action: 'approve',
+  before: { status: 'pending' }, after: { status: 'approved' },
+}, runner);
+```
+
+Truyền `AuditLogQuery` vào `listByResource` để nhận danh sách `AuditLogEntry` phân trang. ID số
+nguyên dương an toàn được chuyển thành chuỗi thập phân. ID chuỗi giữ nguyên chữ hoa thường, UUID
+chuyển thành chữ thường. Cần `authorizeRead` để đọc. Chạy `AuditLogResources1797100000001` trước khi
+dùng các trường mới trên database hiện có.

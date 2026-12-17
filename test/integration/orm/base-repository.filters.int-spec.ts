@@ -23,7 +23,7 @@ describe('BaseRepository.paging filters', () => {
     await ds.destroy();
   });
 
-  const filter = async (...filters: Parameters<typeof repo.paging>[0]['filters']) => {
+  const filter = async (...filters: NonNullable<Parameters<typeof repo.paging>[0]['filters']>) => {
     const r = await repo.paging({ pageNumber: 0, pageSize: 100, filters });
     return r.items;
   };

@@ -181,7 +181,7 @@ const publicCover = await files.upload(pngBuffer, 'cover.png', { module: 'cms', 
 const temporary = await files.uploadTemporary(pngBuffer, 'preview.png', { module: 'cms' }, ownerId, {
   contentType: 'image/png',
 });
-// temporary.expiredAt is exactly temporary.completedAt + 24 elapsed hours.
+// temporary.expiresAt is exactly temporary.completedAt + 24 elapsed hours.
 ```
 
 ## Hành vi khi thất bại {#failure-behavior}

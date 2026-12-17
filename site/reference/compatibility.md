@@ -12,10 +12,9 @@
 | S3 | AWS SDK v3 client; no claim for every S3-compatible provider |
 | OIDC | `passport-jwt`, `jwks-rsa`, `jsonwebtoken`; issuer policy required |
 
-The automated suite does not currently run live PostgreSQL, Redis, Keycloak, or S3 services. It
-uses focused adapters/mocks and PostgreSQL emulation. Validate your exact infrastructure in the host
-application, especially object-store conditional writes, proxy trust, Redis topology, OIDC claims,
-and migration SQL.
+The packed CJS and ESM suites exercise paging, transaction reuse, version races and rollback on
+a disposable PostgreSQL instance. Test infrastructure choices such as Redis topology, Keycloak
+claims and conditional S3 writes in your application.
 
 ## Documentation tooling exception
 

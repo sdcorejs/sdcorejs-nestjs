@@ -33,8 +33,8 @@ tombstone.
 
 ## `action-history`
 
-The `action-history` table stores UUID `id`, non-null `tenantCode`, `table` (up to 256), resource UUID
-`tableId`, optional actor snapshot, enum action `type`, optional `fromData`/`toData jsonb`, note, and
+The `action-history` table stores UUID `id`, non-null `tenantCode`, `table` (up to 256), text resource ID
+`tableId`, optional actor snapshot, text action `type`, optional `fromData`/`toData jsonb`, note, and
 `createdAt`. The resource index is `(tenantCode, table, tableId, createdAt)`.
 
 `table` must be the authoritative schema-qualified TypeORM `tablePath`. The module records history;
@@ -54,3 +54,11 @@ application-owned migrations: add nullable columns, backfill/quarantine with aut
 data, validate, then add non-null and index constraints. Never rely on `synchronize: true` for a
 production rollout. Follow the [1.0 → 1.1 migration](/migrations/1.0-to-1.1), then the exported
 [1.1 → 1.2 uploaded-file migration](/migrations/1.1-to-1.2).
+
+## System fields in 1.4
+
+`WithAudit` maps `updatedBy`, `createdBySnapshot` and `updatedBySnapshot` to the existing
+`modifiedBy`, `creator` and `modifier` columns. The upload entity maps `updatedAt`, `expiresAt`
+and `uploadExpiresAt` to `modifiedAt`, `expiredAt` and `uploadExpiredAt`. Job leases use
+`leaseExpiresAt`. The `file_attachment` table has a foreign key to `uploaded_file` and a unique
+index on each active tenant, resource, role and file combination. See the [upgrade guide](/migrations/1.3-to-1.4).

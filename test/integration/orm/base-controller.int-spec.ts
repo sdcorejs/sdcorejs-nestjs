@@ -32,6 +32,22 @@ class TestProductController extends BaseController<TestProduct, TestProductDto> 
   }
 }
 
+class StrictProductService extends BaseService<TestProduct, TestProductDto> {
+  constructor(repo: TestProductRepository) {
+    super(repo, { mutationPolicy: 'strict' });
+  }
+  mapDTO(row?: TestProduct | null) {
+    return row ? { id: row.id, deletable: row.isActive === true } : null;
+  }
+}
+
+@Controller('strict-products')
+class StrictProductController extends BaseController<TestProduct, TestProductDto> {
+  constructor(svc: StrictProductService) {
+    super(svc, { deleteMode: 'soft' });
+  }
+}
+
 describe('BaseController (HTTP integration)', () => {
   let app: INestApplication;
   let ds: DataSource;
@@ -44,9 +60,14 @@ describe('BaseController (HTTP integration)', () => {
     ]);
 
     @Module({
-      controllers: [TestProductController],
+      controllers: [TestProductController, StrictProductController],
       providers: [
         { provide: TestProductRepository, useFactory: () => new TestProductRepository(ds) },
+        {
+          provide: StrictProductService,
+          useFactory: (repo: TestProductRepository) => new StrictProductService(repo),
+          inject: [TestProductRepository],
+        },
         {
           provide: TestProductService,
           useFactory: (r: TestProductRepository) => new TestProductService(r),
@@ -108,5 +129,23 @@ describe('BaseController (HTTP integration)', () => {
       search.mockRestore();
       detail.mockRestore();
     }
+  });
+
+  it('returns 403 without changing a mixed batch, soft deletes allowed rows and retains legacy hard delete', async () => {
+    const products = ds.getRepository(TestProduct);
+    const [ok, blocked] = await products.save([
+      { code: 'X1', name: 'Allowed', isActive: true },
+      { code: 'X2', name: 'Blocked', isActive: false },
+    ]);
+    const client = request(app.getHttpServer());
+    const denied = await client.delete('/strict-products/' + ok.id + ',' + blocked.id).expect(403);
+    expect(denied.body.code).toBe('core.repository.mutation-denied');
+    expect(await products.countBy({ id: ok.id })).toBe(1);
+    expect(await products.countBy({ id: blocked.id })).toBe(1);
+    await client.delete('/strict-products/' + ok.id).expect(200, { data: null });
+    expect(await products.countBy({ id: ok.id })).toBe(0);
+    expect((await products.findOne({ where: { id: ok.id }, withDeleted: true }))?.deletedAt).toBeInstanceOf(Date);
+    await client.delete('/test-products/' + blocked.id).expect(200, { data: null });
+    expect(await products.findOne({ where: { id: blocked.id }, withDeleted: true })).toBeNull();
   });
 });

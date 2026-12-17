@@ -45,7 +45,7 @@ class E2eProductRepository extends BaseRepository<E2eProduct> {
     ds: DataSource,
     ctx: ContextService,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    @(Reflect.metadata('design:type', Object) as never) ts: any,
+    ts: any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     as: any,
   ) {

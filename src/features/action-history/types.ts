@@ -7,10 +7,53 @@ export enum ActionHistoryType {
   CREATE = 'CREATE',
   UPDATE = 'UPDATE',
   DELETE = 'DELETE',
+  SOFT_DELETE = 'SOFT_DELETE',
+  RESTORE = 'RESTORE',
+  IMPORT = 'IMPORT',
+  CUSTOM = 'CUSTOM',
+}
+
+export type AuditActorType = 'USER' | 'SERVICE' | 'SYSTEM' | 'JOB';
+
+export interface AuditLogQuery {
+  resourceType: string;
+  resourceId: string | number;
+  pageNumber?: number;
+  pageSize?: number;
+}
+
+export interface AuditLogInput extends Pick<AuditLogQuery, 'resourceType' | 'resourceId'> {
+  operation: HistoryEntry['type'];
+  action: string;
+  before?: unknown;
+  after?: unknown;
+  reason?: string;
+  occurredAt?: Date;
+}
+
+export interface AuditLogEntry<T = unknown> {
+  id: string;
+  tenantId: string;
+  resourceType: string;
+  resourceId: string;
+  operation: HistoryEntry['type'];
+  action: string;
+  actorId: string | null;
+  actorType: AuditActorType;
+  actorName: string | null;
+  before?: T;
+  after?: T;
+  reason?: string;
+  requestId: string | null;
+  correlationId: string | null;
+  occurredAt: string;
+  createdAt: string;
 }
 
 /** Payload to record one action-history entry. `T` is the shape of the before/after snapshots. */
 export interface ActionHistorySaveReq<T = unknown> {
+  action?: string;
+  occurredAt?: Date;
   /** Stable TypeORM `EntityMetadata.tablePath` (including schema where configured). */
   table: string;
   /** Row id the change belongs to. */
@@ -40,6 +83,7 @@ export interface ActionHistoryDTO<T = unknown> {
 
 /** Actor (who performed the action) resolved per request. */
 export interface ActionHistoryActor {
+  actorType?: AuditActorType;
   userId?: string;
   username?: string;
   fullName?: string;

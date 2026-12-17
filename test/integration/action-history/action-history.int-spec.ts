@@ -51,6 +51,36 @@ describe('ActionHistoryService tenant and authorization isolation (pg-mem)', () 
     await dataSource.destroy();
   });
 
+  it('records logical actions against numeric and external IDs and always scopes the lookup', async () => {
+    await context.run({ tenant: 'TENANT-A', userId: USER_A1, requestId: 'req-42', correlationId: 'order-9' }, async () => {
+      for (const id of [42, 'external_aBC']) {
+        await service.record({
+          resourceType: 'product',
+          resourceId: id,
+          operation: 'UPDATE',
+          action: 'product.approved',
+          after: { token: 'private', approved: true },
+        });
+        const page = await service.listByResource({ resourceType: 'product', resourceId: id });
+        expect(page.items).toHaveLength(1);
+        expect(page.items[0]).toMatchObject({
+          resourceType: 'product',
+          resourceId: String(id),
+          operation: 'UPDATE',
+          action: 'product.approved',
+          actorId: USER_A1,
+          actorType: 'USER',
+          requestId: 'req-42',
+          correlationId: 'order-9',
+          after: { token: '[REDACTED]', approved: true },
+        });
+      }
+    });
+    const page = await context.run({ tenant: 'TENANT-B', userId: USER_A1 }, () =>
+      service.listByResource({ resourceType: 'product', resourceId: 42 }),
+    );
+    expect(page.items).toHaveLength(0);
+  });
   it('scopes reads by tenant, resource type and resource id', async () => {
     await context.run({ tenant: 'TENANT-A', userId: USER_A1 }, () =>
       service.create({ table: 'deal', tableId: RESOURCE_ID, type: ActionHistoryType.CREATE, toData: { name: 'A' } }),

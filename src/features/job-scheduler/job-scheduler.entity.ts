@@ -8,7 +8,8 @@ import { JobSchedulerStatus, JobSchedulerType } from '../job-scheduler/types';
  */
 @Entity('job-scheduler')
 @Index(['code'])
-@Index(['status', 'modifiedAt'])
+@Index(['status', 'updatedAt'])
+@Index('IDX_job_run_lease', ['status', 'leaseExpiresAt'])
 export class JobScheduler {
   @PrimaryColumn({ type: 'uuid' })
   @Generated('uuid')
@@ -22,7 +23,31 @@ export class JobScheduler {
   code!: string;
 
   @Column({ type: 'varchar', length: 256, update: false, nullable: true })
-  name!: string;
+  name!: string | null;
+
+  @Column({ type: 'varchar', length: 1024, nullable: true })
+  runKey!: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, update: false })
+  tenantId!: string | null;
+
+  @Column({ type: 'integer', default: 1 })
+  attempt!: number;
+
+  @Column({ type: 'integer', nullable: true })
+  leaseDurationMs!: number | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  leaseExpiresAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  startedAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  heartbeatAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  finishedAt!: Date | null;
 
   @Column({ type: 'enum', enum: JobSchedulerType, update: false })
   type!: JobSchedulerType;
@@ -40,6 +65,24 @@ export class JobScheduler {
   @CreateDateColumn()
   createdAt!: Date;
 
-  @UpdateDateColumn()
-  modifiedAt!: Date;
+  @UpdateDateColumn({ name: 'modifiedAt' })
+  updatedAt!: Date;
+
+  /** @deprecated Use updatedAt. */
+  get modifiedAt(): Date {
+    return this.updatedAt;
+  }
+  set modifiedAt(value: Date) {
+    this.updatedAt = value;
+  }
+
+  get jobKey(): string {
+    return this.code;
+  }
+  get jobName(): string | null {
+    return this.name;
+  }
+  get triggerType(): JobSchedulerType {
+    return this.type;
+  }
 }

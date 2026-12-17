@@ -143,7 +143,7 @@ references are bounded before the callback runs.
 | `uploadTemporary` managed           | `(source, originalName, context?, ownerId?, options?) => Promise<UploadedFileResult>`       |
 | `initiateUpload` / `initiateTemporaryUpload` | `(input) => Promise<InitiateUploadedFileResult>`                                    |
 | `completeUpload` / `abortUpload`    | `(id) => Promise<UploadedFileResult \| void>`                                              |
-| `resolveUrl`                        | `(id) => Promise<{ url, urlExpiredAt }>`                                                   |
+| `resolveUrl`                        | `(id) => Promise<{ url, urlExpiresAt }>`                                                   |
 | `find`                              | `(id) => Promise<UploadedFileResult>`                                                      |
 | `deleteById`                        | `(id) => Promise<void>`; abort pending or delete ready with durable cleanup                |
 | `putUploadContent`                  | `(id, buffer) => Promise<UploadedFileResult>`; local authenticated target only             |
@@ -215,8 +215,8 @@ hard-link/move and clears `pendingKey`.
 
 Public ready files resolve to a stable URL with null expiry. Private S3/Spaces files use a fresh
 presigned GET capped at one hour; the signed URL is neither persisted nor logged. A new temporary
-file is always private, and successful completion writes `expiredAt = completedAt + 24 elapsed hours`.
-Read/detail refuses it at `now >= expiredAt` independently of cleanup and clamps the final signed URL
+file is always private, and successful completion writes `expiresAt = completedAt + 24 elapsed hours`.
+Read/detail refuses it at `now >= expiresAt` independently of cleanup and clamps the final signed URL
 to that boundary.
 
 An upload is persisted first as a hidden row whose `uploadPendingAt` is a future 15-minute
@@ -332,3 +332,24 @@ Public contracts exported from `@sdcorejs/nestjs/features`:
 | `UploadedFilePublicationConformanceFixture` |
 | `UploadedFilePublicationConformanceFactory` |
 | `UploadedFilePublicationConformanceResult` |
+
+## Shared attachments
+
+`StoredFile` and `FileStorageService` reuse the upload entity and service. Register `FileAttachment`
+and supply a `FileAttachmentPolicy` through `attachmentPolicy`. The host must verify the target's
+existence and the caller's access inside the supplied transaction. Use `FileAttachmentTarget` to
+identify one role on one resource. Mutations also require file access under the mark-used policy.
+Only permanent, ready files are eligible. A download needs both an active link and file read access.
+
+```ts
+const target = { module: 'catalog', resourceType: 'Product', resourceId: 42, role: 'gallery' };
+await files.attach({ ...target, fileId }, runner);
+await files.syncAttachments(target, [coverId, fileId], runner);
+await files.detach({ ...target, fileId }, runner);
+```
+
+`syncAttachments` replaces the ordered list for that role. `detach` closes a link and preserves
+the bytes. `downloadAttachment` rechecks access for each download. `attachmentCount` blocks
+deletion while any link remains. Keep existing single-owner files on the legacy API until the host
+has migrated their ownership. Apply `FileAttachments1797100000002` to every existing upload table,
+including installations using only the legacy API.

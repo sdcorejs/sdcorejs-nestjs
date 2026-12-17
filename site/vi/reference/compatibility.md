@@ -12,10 +12,9 @@
 | S3 | Client AWS SDK v3; không cam kết cho mọi nhà cung cấp tương thích S3 |
 | OIDC | `passport-jwt`, `jwks-rsa`, `jsonwebtoken`; bắt buộc có issuer policy |
 
-Bộ test tự động hiện không chạy các dịch vụ PostgreSQL, Redis, Keycloak hoặc S3 thật. Bộ test dùng
-adapter/mock chuyên biệt và mô phỏng PostgreSQL. Hãy xác thực chính xác hạ tầng của bạn trong ứng
-dụng host, đặc biệt là conditional write của object store, proxy trust, topology Redis, claim OIDC
-và SQL migration.
+Các bộ test CJS và ESM của gói đã build kiểm tra phân trang, dùng chung transaction, cập nhật
+đồng thời theo phiên bản và rollback trên PostgreSQL thật trong môi trường tạm. Hãy kiểm tra
+thêm cấu hình Redis, claim của Keycloak và ghi có điều kiện tới S3 trong ứng dụng.
 
 ## Ngoại lệ của công cụ tài liệu {#documentation-tooling-exception}
 

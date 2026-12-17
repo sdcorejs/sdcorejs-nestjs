@@ -23,7 +23,7 @@ function memoryStorage(initial?: string): LocaleStorage & { values: Map<string, 
 }
 
 function routerAt(path: string): LocaleRouter & { go: jest.Mock<Promise<void>, [string]> } {
-  return { route: { path }, go: jest.fn(async () => undefined) };
+  return { route: { path }, go: jest.fn(async (_path: string): Promise<void> => undefined) };
 }
 
 describe('documentation locale preference', () => {

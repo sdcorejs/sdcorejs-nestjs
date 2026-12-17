@@ -208,10 +208,11 @@ describe('UploadedFileService direct-upload lifecycle (pg-mem)', () => {
         method: 'PUT',
         url: 'https://signed.upload.test/1',
         headers: { 'content-length': '7', 'content-type': 'text/plain' },
+        expiresAt: row.uploadExpiresAt,
         expiredAt: row.uploadExpiredAt,
       },
     });
-    expect(Object.keys(initiated.upload).sort()).toEqual(['expiredAt', 'headers', 'method', 'url']);
+    expect(Object.keys(initiated.upload).sort()).toEqual(['expiredAt', 'expiresAt', 'headers', 'method', 'url']);
     expect(JSON.stringify(initiated)).not.toContain(row.pendingKey);
     expect(JSON.stringify(initiated)).not.toContain(row.key);
     expect(row).toMatchObject({
@@ -266,6 +267,7 @@ describe('UploadedFileService direct-upload lifecycle (pg-mem)', () => {
       url: 'https://signed.download.test/1',
       urlExpiredAt: expect.any(Date),
     });
+    expect(first).toMatchObject({ urlExpiresAt: first.urlExpiredAt, expiresAt: first.expiredAt, sizeBytes: first.size });
     expect(first.urlExpiredAt!.getTime() - Date.now()).toBeGreaterThan(15 * 60 * 1000 - 1000);
     expect(first.urlExpiredAt!.getTime() - Date.now()).toBeLessThanOrEqual(15 * 60 * 1000);
     expect(second.status).toBe('ready');
@@ -408,6 +410,7 @@ describe('UploadedFileService direct-upload lifecycle (pg-mem)', () => {
     await expect(direct.unsafeSystemPurgeUnusedBefore(new Date(Date.now() + 1))).resolves.toBe(0);
     await expect(asOwner(() => direct.resolveUrl(result.id))).resolves.toMatchObject({
       url: expect.stringContaining('signed.download.test'),
+      urlExpiresAt: result.expiresAt,
       urlExpiredAt: result.expiredAt,
     });
     expect(storage.downloadRequests.at(-1)?.expiresInSeconds).toBe(1);
@@ -416,6 +419,7 @@ describe('UploadedFileService direct-upload lifecycle (pg-mem)', () => {
     jest.setSystemTime(new Date(result.expiredAt!.getTime() - 1));
     await expect(asOwner(() => direct.resolveUrl(result.id))).resolves.toEqual({
       url: `uploaded-file/${result.id}/download`,
+      urlExpiresAt: result.expiresAt,
       urlExpiredAt: result.expiredAt,
     });
     expect(storage.downloadRequests).toHaveLength(signedCount);

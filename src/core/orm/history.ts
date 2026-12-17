@@ -1,7 +1,7 @@
 import type { QueryRunner } from 'typeorm';
 
 /** Kind of change recorded. Matches the string values of the action-history `ActionHistoryType`. */
-export type HistoryActionType = 'CREATE' | 'UPDATE' | 'DELETE';
+export type HistoryActionType = 'CREATE' | 'UPDATE' | 'DELETE' | 'SOFT_DELETE' | 'RESTORE' | 'IMPORT' | 'CUSTOM';
 
 /** One change to persist to the audit trail, emitted by `BaseRepository` CUD methods. */
 export interface HistoryEntry {

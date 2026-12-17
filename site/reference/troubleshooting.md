@@ -50,6 +50,6 @@ reclaim.
 
 ## Package import or DI identity fails
 
-Use one of the eight documented imports, keep compatible Nest/TypeORM versions hoisted, and avoid
+Use one of the nine documented imports, keep compatible Nest/TypeORM versions hoisted, and avoid
 deep `/dist` imports. Run `npm ls`, the package's export check, and the DI smoke test in a clean
 install.

@@ -33,7 +33,11 @@ try {
 } finally { await moduleRef.close(); }
 const typeorm = JSON.parse(fs.readFileSync(path.join(path.dirname(app.resolve('typeorm')), 'package.json')));
 const platform = app('@nestjs/platform-express/package.json');
-assert.equal(typeorm.sdcorejsBackport?.dependencies.glob, '14.0.3');
+assert.equal(typeorm.sdcorejsBackport?.dependencies.glob, '14.0.9');
+assert.equal(typeorm.sdcorejsBackport?.revision, 2);
+assert.equal(app('bullmq/package.json').sdcorejsBackport?.dependencies.semver, '7.8.6');
+assert.equal(app('bullmq').Queue, library('bullmq').Queue);
+assert.equal(app('bullmq').Queue, createRequire(app.resolve('@nestjs/bullmq'))('bullmq').Queue);
 assert.equal(platform.sdcorejsBackport?.dependencies.multer, '2.5.0');
 assert.equal(nestOrm('typeorm/util/DirectoryExportedClassesLoader').importClassesFromDirectories instanceof Function, true);
 console.log('PASS: shared application/library/Nest class and DI identities; reviewed backports installed');

@@ -8,15 +8,16 @@
       "glob": "^10.5.0"
     },
     "dependenciesAfter": {
-      "glob": "14.0.3"
+      "glob": "14.0.9"
     },
-    "file": "typeorm-0.3.31-sdcorejs.1.tgz",
-    "integrity": "sha512-LCdJQ4/8/fDOomOFLBi9uOfa5hdaygrrW/vI/gaaKnWh6AQZ9nXg3qnN33xop1vczohn2aqYVIl7hNMc85d/Og==",
+    "file": "typeorm-0.3.31-sdcorejs.2.tgz",
+    "integrity": "sha512-jxGebEYNnVMWppW3ReniLhFAWv1oftQltKfMQNpIftcbK9OnW7wercNt0ykiddfLhXmb8JATOFYVGjBGJMvo4Q==",
     "additionalLicense": {
       "source": "https://raw.githubusercontent.com/typeorm/typeorm/0.3.31/LICENSE",
       "file": "licenses/typeorm-LICENSE",
       "integrity": "sha512-Us9TQTDFPgRAPLYkcCkvI5pGLBTjop/pJZNeBSPwftpnpWWRaCV4guvb47CcBCbSj6e17JqyFoiWCyW8uV31Ag=="
-    }
+    },
+    "revision": 2
   },
   {
     "name": "@nestjs/platform-express",
@@ -31,5 +32,19 @@
     },
     "file": "nestjs-platform-express-11.2.8-sdcorejs.1.tgz",
     "integrity": "sha512-XCiiglf2CdPlg0O6yfwTeGJ697xWrqbQvrICr2+/+pnIWg0TNUuLFKm1jrXi/DADbZU6dmx2Glk5xspcVIGcYA=="
+  },
+  {
+    "name": "bullmq",
+    "version": "5.81.6",
+    "upstream": "https://registry.npmjs.org/bullmq/-/bullmq-5.81.6.tgz",
+    "upstreamIntegrity": "sha512-LkOmfh8Fer/8ZuLGiGtU0rc9h9kHNpE7s1dy40vARv/yp6VhUfLCj7vwAYYJPdTxQ/FRNXQB+47npr+MUPyg2w==",
+    "dependenciesBefore": {
+      "semver": "7.8.5"
+    },
+    "dependenciesAfter": {
+      "semver": "7.8.6"
+    },
+    "file": "bullmq-5.81.6-sdcorejs.1.tgz",
+    "integrity": "sha512-xLmqbGJcUFmXg2mEIUQqfNaUABCVyD8NBXrrXmUBCxQzeLkUZrqmINt3D48LFGYMZbcWejy13SmeEnuOaw0DuQ=="
   }
 ]

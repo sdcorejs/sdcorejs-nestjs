@@ -107,7 +107,7 @@ Do not use the database row ID or owner token as an external deduplication key.
 
 | Option | Default | Rule |
 | --- | --- | --- |
-| `leaseMs` | 15 minutes | safe integer greater than 2 |
+| `leaseMs` | 15 minutes | integer from 3 to 2147483647 |
 | `heartbeatMs` | min(60 seconds, lease/3) | 0 or a safe integer below lease/2 |
 
 Set the lease above realistic stalls and the heartbeat comfortably below half the lease:

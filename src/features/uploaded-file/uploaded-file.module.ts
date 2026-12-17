@@ -7,6 +7,7 @@ import { UploadedFileService } from './services/uploaded-file.service';
 import { UPLOADED_FILE_STORAGE_DRIVER } from './storage-driver';
 import { UPLOADED_FILE_CONFIG, type UploadedFileConfig } from './types';
 import { UploadedFileCleanupJob } from './uploaded-file-cleanup.job';
+import { FileAttachment } from './file-attachment.entity';
 import { UploadedFile } from './uploaded-file.entity';
 
 /**
@@ -28,6 +29,8 @@ import { UploadedFile } from './uploaded-file.entity';
 @Module({})
 export class UploadedFileModule {
   static forRoot(config: UploadedFileConfig): DynamicModule {
+    if (config.attachmentPolicy !== undefined && typeof config.attachmentPolicy !== 'function')
+      throw new TypeError('attachmentPolicy must be a function');
     const normalizedConfig = normalizeUploadedFileConfig(config);
     const useS3 = normalizedConfig.driver === 's3';
     const providers: Provider[] = [
@@ -39,7 +42,7 @@ export class UploadedFileModule {
     return {
       module: UploadedFileModule,
       global: true,
-      imports: [TypeOrmModule.forFeature([UploadedFile])],
+      imports: [TypeOrmModule.forFeature(config.attachmentPolicy ? [UploadedFile, FileAttachment] : [UploadedFile])],
       providers,
       exports: [UploadedFileService],
     };

@@ -5,7 +5,7 @@ import { Generated, PrimaryColumn, BaseEntity as TypeOrmBaseEntity } from 'typeo
  *
  * Audit/timestamp columns are opt-in via mixins:
  * - `WithTimestamps(BaseEntity)` adds `createdAt`, `updatedAt`, `deletedAt`
- * - `WithAudit(BaseEntity)` adds timestamps + `createdBy`, `modifiedBy`, `creator`, `modifier`
+ * - `WithAudit(BaseEntity)` adds timestamps + `createdBy`, `updatedBy`, `createdBySnapshot`, `updatedBySnapshot`
  *
  * Scope columns are opt-in via the `@Scoped()` property decorator.
  *

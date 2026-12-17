@@ -102,7 +102,7 @@ biến đổi byte JSON; row vẫn giữ `contentType` đã được validation.
 
 ## Visibility, URL và hạn temporary {#visibility-url-and-temporary-expiry}
 
-| File ready | `url` trong detail | `urlExpiredAt` |
+| File ready | `url` trong detail | `urlExpiresAt` |
 | --- | --- | --- |
 | Public | `cdnBaseUrl` ổn định hoặc URL origin S3-compatible | `null` |
 | Private S3/Spaces | Presigned GET mới | Tối đa một giờ |
@@ -114,9 +114,9 @@ chối nếu thiếu `allowPublicUploads: true`. Với `publicAccessMode: 'objec
 `public-read`; với `'external'`, không gửi ACL và operator phải có bucket/CDN policy đã review.
 Tên host CDN chỉ quyết định cách tạo URL, không tự làm object trở thành public.
 
-Temporary initiate luôn private và không nhận `visibility`, `ttlSeconds` hay `expiredAt`. Khi complete
-thành công, `expiredAt` đúng bằng `completedAt + 24 elapsed hours`. Truy cập bị từ chối tại
-`now >= expiredAt` dù cleanup chưa chạy. Presigned GET cuối được clamp để `urlExpiredAt` không vượt
+Temporary initiate luôn private và không nhận `visibility`, `ttlSeconds` hay `expiresAt`. Khi complete
+thành công, `expiresAt` đúng bằng `completedAt + 24 elapsed hours`. Truy cập bị từ chối tại
+`now >= expiresAt` dù cleanup chưa chạy. Presigned GET cuối được clamp để `urlExpiresAt` không vượt
 quá thời điểm hết hạn file.
 
 ```ts
@@ -341,7 +341,7 @@ Tương tự, quá trình xóa đánh dấu các hàng đã phân quyền là pe
 `ScheduleModule.forRoot()` kích hoạt hai job cấu hình được. `pendingCleanupInterval` mặc định
 `0 3 * * *`; job retire direct upload đã hết hạn sau safety lease, xóa staging còn giữ, retry durable
 deletion outbox và có thể xóa row legacy chưa dùng cũ hơn `cleanupAfterDays`.
-`temporaryCleanupInterval` mặc định `*/15 * * * *` và claim row ready có `expiredAt <= now`.
+`temporaryCleanupInterval` mặc định `*/15 * * * *` và claim row ready có `expiresAt <= now`.
 `cleanupBatchSize` mặc định 100 và tối đa 100. `jobScheduler: {}` thêm distributed scheduler lock;
 CAS ở row và storage delete idempotent vẫn là ranh giới đúng đắn giữa nhiều instance.
 

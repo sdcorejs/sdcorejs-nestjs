@@ -15,6 +15,8 @@ export enum JobSchedulerType {
 export interface JobAcquireOptions {
   /** Stable job identifier. */
   code: string;
+  /** Trusted optional namespace. Omit for a cluster-wide job. */
+  tenantId?: string;
   /**
    * Per-run discriminator. Forbidden for INITIAL (one canonical lock for `code`). Required for
    * SCHEDULE: pass the scheduled tick (e.g. an ISO timestamp truncated to the period) so each fire
@@ -25,7 +27,7 @@ export interface JobAcquireOptions {
   name?: string;
   type?: JobSchedulerType;
   /**
-   * Lease window in ms. A `RUNNING` lock whose row has not been touched within this window is
+   * Lease window in ms (3..2147483647). Stored with the winning lease. An expired lock is
    * assumed dead (the node that held it crashed before recording SUCCESS/FAIL) and is reclaimed by
    * the next caller. Must be a positive safe integer and more than twice `heartbeatMs` when the
    * heartbeat is enabled. Default: 15 min.
@@ -33,7 +35,7 @@ export interface JobAcquireOptions {
   leaseMs?: number;
   /**
    * Heartbeat interval in ms. While the job runs, `runExclusive` periodically touches the lock row
-   * (`modifiedAt` bump) so it stays within its lease — preventing a live-but-slow run from being
+   * (`heartbeatAt` and `leaseExpiresAt`) so it stays within its lease — preventing a live-but-slow run from being
    * reclaimed by another node. Set below `leaseMs / 2`. By default it is the lower of 60 seconds
    * and one third of the effective lease, so a shortened lease never inherits an unsafe interval.
    *

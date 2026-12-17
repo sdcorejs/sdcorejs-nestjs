@@ -419,7 +419,7 @@ describe('shared attachment publication coordinator', () => {
     const r = await s.stage();
     s.storage[method].mockImplementation(
       () =>
-        new Promise(() => {
+        new Promise<never>(() => {
           /* Deliberately unresolved to verify the bounded worker deadline. */
         }),
     );

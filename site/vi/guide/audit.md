@@ -8,8 +8,8 @@ Hai cơ chế liên quan phục vụ các mục đích khác nhau:
 ## Các cột kiểm toán {#audit-columns}
 
 `WithTimestamps(BaseEntity)` thêm `createdAt`, `updatedAt` và `deletedAt`.
-`WithAudit(BaseEntity)` bao gồm các cột đó cùng với `createdBy`, `modifiedBy`, `creator` và
-`modifier`.
+`WithAudit(BaseEntity)` bao gồm các cột đó cùng với `createdBy`, `updatedBy`, `createdBySnapshot` và
+`updatedBySnapshot`.
 
 ```ts
 import { Column, Entity } from 'typeorm';
@@ -22,8 +22,8 @@ export class Customer extends WithAudit(BaseEntity) {
 }
 ```
 
-Audit strategy mặc định điền `createdBy` và `modifiedBy` từ `ContextService.userId`. Nó
-không tự tạo các bản chụp người dùng theo miền cho các cột jsonb `creator` và `modifier`.
+Audit strategy mặc định điền `createdBy` và `updatedBy` từ `ContextService.userId`. Nó
+không tự tạo các bản chụp người dùng theo miền cho các cột jsonb `createdBySnapshot` và `updatedBySnapshot`.
 
 ## Strategy tùy chỉnh {#custom-strategy}
 
@@ -41,19 +41,19 @@ export class AppAuditStrategy implements IAuditStrategy {
   onCreate(entity: DeepPartial<Record<string, unknown>>, context: RequestContext): void {
     if (!context.userId) return;
     entity.createdBy = context.userId;
-    entity.modifiedBy = context.userId;
+    entity.updatedBy = context.userId;
     const principal = context.user as { email?: string; displayName?: string } | undefined;
     const snapshot: UserSnapshot = {
       id: context.userId,
       username: principal?.email ?? context.userId,
       fullName: principal?.displayName ?? '',
     };
-    entity.creator = snapshot;
-    entity.modifier = snapshot;
+    entity.createdBySnapshot = snapshot;
+    entity.updatedBySnapshot = snapshot;
   }
 
   onUpdate(entity: DeepPartial<Record<string, unknown>>, context: RequestContext): void {
-    if (context.userId) entity.modifiedBy = context.userId;
+    if (context.userId) entity.updatedBy = context.userId;
   }
 
   onSoftDelete(): void {}
