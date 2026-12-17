@@ -33,9 +33,10 @@ policy and the normal file policy. See `scripts/check-postgres-system.mjs` for a
 ### Release requirements
 
 The peer URLs pin `2e782f1c9e81345186391cd2af0c67a39329bff0`. Preserve this exact commit in
-GitHub history. At preparation time its URLs returned HTTP 404 because it had not been pushed.
-For local development before the first push, seed npm's content cache from the checked-in files.
-The lockfile still verifies their SHA-512 digests.
+GitHub history. The public URLs now serve both archives. Fresh and upgrade consumers passed
+with those URLs and PostgreSQL. The documentation build uses Vite 6.4.6. Install site dependencies
+before type checking because the branding tests import VitePress types. For offline development,
+seed npm's content cache from the checked-in archives. The lockfile verifies their SHA-512 digests.
 
 ```sh
 npm cache add ./backports/typeorm-0.3.31-sdcorejs.2.tgz
@@ -44,7 +45,7 @@ npm ci --prefer-offline
 npm ci --prefix site
 ```
 
-After the commit is reachable, run the full CI workflow including `npm run test:postgres`
+Run the full CI workflow including `npm run test:postgres`
 against its disposable database and `node scripts/core-release-audit.mjs`. Only fresh results
 from the original HTTPS URLs count as consumer release evidence. The local mirror produced
 no publication receipts. The main branch release workflow may publish to npm.
