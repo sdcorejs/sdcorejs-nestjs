@@ -714,7 +714,7 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     const { id, ...patch } = entity as Record<string, unknown>;
     if (!id && this.options?.idType !== 'integer')
       throw new BadRequestException(apiError('core.repository.invalid-uuid', 'An id is required for update'));
-    return this.updateRow(this.normalizeId(id as RepositoryId), patch, qr);
+    return this.#updateRow(this.normalizeId(id as RepositoryId), patch, qr);
   };
 
   /** Atomic compare-and-increment. A failed predicate never discloses row existence outside the scope. */
@@ -725,10 +725,10 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     if (!Number.isInteger(expected) || expected < 0 || expected >= 2147483647) {
       throw new BadRequestException(apiError('core.repository.invalid-version', 'Invalid expected version'));
     }
-    return this.updateRow(this.validateId(id), { ...patch }, qr, expected);
+    return this.#updateRow(this.validateId(id), { ...patch }, qr, expected);
   };
 
-  private async updateRow(id: RepositoryId, patch: Record<string, unknown>, qr?: QueryRunner, expected?: number): Promise<T> {
+  async #updateRow(id: RepositoryId, patch: Record<string, unknown>, qr?: QueryRunner, expected?: number): Promise<T> {
     this.fillAuditOnUpdate(patch as DeepPartial<T>);
     // Validate after the audit hook: neither caller input nor an audit strategy may move scope.
     for (const column of this.scopedColumns(this._target)) {

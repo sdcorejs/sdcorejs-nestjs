@@ -1,4 +1,4 @@
-# Upgrade from 1.3.1 to 1.4.0
+# Upgrade from 1.3.1 to 1.4.x
 
 ## Install and check the dependency tree
 
@@ -9,7 +9,7 @@ selects semver 7.8.6. These repacks retain upstream runtime code. Verify the pro
 and SHA-512 records in [the manifest](https://github.com/sdcorejs/sdcorejs-nestjs/blob/main/backports/manifest.json).
 
 ```sh
-npm install @sdcorejs/nestjs@1.4.0
+npm install @sdcorejs/nestjs@1.4.1
 npm ls @sdcorejs/nestjs typeorm @nestjs/platform-express bullmq
 npm audit --omit=dev
 ```
@@ -119,3 +119,11 @@ Check same-ID tenants, concurrent writes from two tabs, forbidden mixed batches 
 of both data and history. Test current JWT routes alongside session routes. Keep 1.3.1 consumers
 on the old contract until their own schema and client paths are ready. Reverting the package does
 not remove any database columns that your application migrated.
+
+## Patch 1.4.1
+
+Applications with an existing repository method named `updateRow` can keep its name and signature.
+Core isolates its internal write path. The four standard `Dto` action flags now have source
+declarations for contract generators. Keep using `ActionFlags<'approve' | 'cancel'>` for domain
+verbs. A generator that processes mapped types must also handle symbols without a declaration.
+Regenerate contracts and compare them with your clients. This patch requires no schema migration.
