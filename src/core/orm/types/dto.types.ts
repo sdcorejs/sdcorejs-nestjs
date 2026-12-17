@@ -6,8 +6,13 @@ export type ActionFlags<TAction extends string> = {
   [Action in TAction as `can${Capitalize<Action>}`]?: boolean;
 };
 
-export interface Dto<TId extends string | number = string> extends ActionFlags<'read' | 'update' | 'delete' | 'restore'> {
+export interface Dto<TId extends string | number = string> {
   id: TId;
+  // Keep concrete declarations for TypeScript-based schema generators.
+  canRead?: boolean;
+  canUpdate?: boolean;
+  canDelete?: boolean;
+  canRestore?: boolean;
   /** @deprecated Use canDelete. */
   deletable?: boolean;
   /** @deprecated Use canRestore. */

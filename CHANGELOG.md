@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1
+
+### Patch Changes
+
+- Isolate the internal repository update helper so subclasses can keep their own `updateRow` methods. Both normal and versioned writes now call the private implementation directly.
+- Declare optional `canRead`, `canUpdate`, `canDelete` and `canRestore` properties on `Dto` so TypeScript-based contract generators can locate each declaration. Custom action verbs remain available via `ActionFlags`.
+
 ## 1.4.0
 
 ### Minor Changes

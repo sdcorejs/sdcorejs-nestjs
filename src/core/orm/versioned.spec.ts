@@ -22,7 +22,12 @@ class ScopedId {
   @Column('text') name!: string;
 }
 
-class Repo extends BaseRepository<Item> {}
+class Repo extends BaseRepository<Item> {
+  // Consumer method with an unrelated signature. Core writes must never dispatch here.
+  updateRow(label: string): string {
+    return label.toUpperCase();
+  }
+}
 describe('Versioned writes and integer identifiers', () => {
   let ds: DataSource;
   let repo: Repo;
@@ -37,6 +42,15 @@ describe('Versioned writes and integer identifiers', () => {
     });
   });
   afterAll(async () => ds.destroy());
+  it('keeps updateRow available for subclasses without intercepting writes', async () => {
+    const local = new Repo(Item, ds, {
+      idType: 'integer',
+      tenancyStrategy: { getCurrentScope: () => ({ org: 'other' }), shouldBypass: () => false },
+    });
+    expect(local.updateRow('extension')).toBe('EXTENSION');
+    await local.create({ id: 80, name: 'initial' });
+    await expect(local.update({ id: 80, name: 'updated' })).resolves.toMatchObject({ id: 80, name: 'updated' });
+  });
   it('checks both scope and expected version, increments once, and records only the winning change', async () => {
     await repo.create({ id: 3, name: 'x' });
     expect(await repo.detail('3')).toMatchObject({ org: 'a', id: 3, revision: 1 });
